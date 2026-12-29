@@ -1,0 +1,492 @@
+"""Physics-based trip planning with charge stops and honest uncertainty.
+
+1. Cut the route into intervals and work out the energy each needs from real speed,
+   elevation, temperature and wind.
+2. Repeat that a few hundred times with the unknowns nudged (drag, tires, speed, wind,
+   heater), which gives a spread instead of a single guess.
+3. Choose charge stops by dynamic programming so total time is lowest while the truck still
+   reaches each stop above the reserve in a pessimistic (90th percentile) run.
+"""
+
+import asyncio
+import bisect
+import gzip
+import json
+import math
+import random
+from dataclasses import dataclass
+from functools import lru_cache
+from itertools import accumulate, pairwise
+from pathlib import Path
+from typing import Any
+
+from . import physics
+from .providers import NotFoundError, Place, Providers, Route, Weather
+from .spec import R1T_LIKE
+
+DATA = Path(__file__).resolve().parents[1] / "data" / "dc_fast_chargers.json.gz"
+MAX_CHARGE = 0.90
+STOP_OVERHEAD_MIN = 6.0  # leaving the highway, parking, plugging in
+DRAWS = 300
+
+
+@dataclass(frozen=True)
+class Interval:
+    distance_m: float
+    speed: float
+    grade: float
+    temp_c: float
+    elevation_m: float
+    headwind: float
+
+
+@dataclass(frozen=True)
+class Unknowns:
+    """Multipliers and offsets for what we cannot know before the drive."""
+
+    drag: float = 1.0
+    rolling: float = 1.0
+    speed: float = 1.0
+    aux: float = 1.0
+    wind_offset: float = 0.0
+
+    @staticmethod
+    def draw(rng: random.Random) -> "Unknowns":
+        return Unknowns(
+            drag=rng.gauss(1.0, 0.06),
+            rolling=rng.gauss(1.0, 0.06),
+            speed=rng.gauss(1.0, 0.04),
+            aux=max(0.3, rng.gauss(1.0, 0.25)),
+            wind_offset=rng.gauss(0.0, 1.5),
+        )
+
+
+@dataclass(frozen=True)
+class Station:
+    lat: float
+    lon: float
+    kw: float
+    ports: int
+    name: str
+    network: str
+    city: str
+
+
+@dataclass(frozen=True)
+class Candidate:
+    station: Station
+    at_m: float
+    detour_m: float  # one way
+
+
+@dataclass(frozen=True)
+class Stop:
+    candidate: Candidate
+    arrive_soc: float
+    depart_soc: float
+    minutes: float
+
+
+@lru_cache(maxsize=1)
+def load_stations() -> tuple[str, list[Station]]:
+    raw = json.loads(gzip.decompress(DATA.read_bytes()))
+    return raw["updated"], [Station(*row) for row in raw["stations"]]
+
+
+def haversine_m(a: tuple[float, float], b: tuple[float, float]) -> float:
+    la, lb = math.radians(a[0]), math.radians(b[0])
+    h = (
+        math.sin((lb - la) / 2) ** 2
+        + math.cos(la) * math.cos(lb) * math.sin(math.radians(b[1] - a[1]) / 2) ** 2
+    )
+    return 2 * 6_371_000 * math.asin(math.sqrt(h))
+
+
+def bearing_deg(a: tuple[float, float], b: tuple[float, float]) -> float:
+    la, lb, dl = math.radians(a[0]), math.radians(b[0]), math.radians(b[1] - a[1])
+    y = math.sin(dl) * math.cos(lb)
+    x = math.cos(la) * math.sin(lb) - math.sin(la) * math.cos(lb) * math.cos(dl)
+    return math.degrees(math.atan2(y, x)) % 360
+
+
+def resample(route: Route) -> tuple[list[tuple[float, float]], list[float], list[float]]:
+    """Evenly spaced points along the route, their positions, and the speed between them."""
+    along = [0.0, *accumulate(route.distances_m)]
+    seconds = [
+        0.0,
+        *accumulate(
+            d / max(v, 1.0) for d, v in zip(route.distances_m, route.speeds_mps, strict=True)
+        ),
+    ]
+    total = along[-1]
+    n = max(10, min(299, int(total / 1500)))
+    points, marks, clock = [], [], []
+    for k in range(n + 1):
+        at = total * k / n
+        i = min(max(bisect.bisect_right(along, at) - 1, 0), len(along) - 2)
+        gap = along[i + 1] - along[i]
+        f = (at - along[i]) / gap if gap > 0 else 0.0
+        p, q = route.points[i], route.points[i + 1]
+        points.append((p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f))
+        marks.append(at)
+        clock.append(seconds[i] + (seconds[i + 1] - seconds[i]) * f)
+    step = total / n
+    return points, marks, [step / max(t2 - t1, 0.1) for t1, t2 in pairwise(clock)]
+
+
+def smooth(values: list[float], radius: int = 1) -> list[float]:
+    """Takes the edge off terrain data, which ignores bridges and tunnels."""
+    return [
+        sum(window) / len(window)
+        for i in range(len(values))
+        if (window := values[max(0, i - radius) : i + radius + 1])
+    ]
+
+
+def build_intervals(
+    points: list[tuple[float, float]],
+    marks: list[float],
+    speeds: list[float],
+    elevations: list[float],
+    weather: list[Weather],
+) -> list[Interval]:
+    heights = smooth(elevations)
+    out = []
+    for i, speed in enumerate(speeds):
+        dist = marks[i + 1] - marks[i]
+        w = weather[min(len(weather) - 1, round(i / max(1, len(speeds) - 1) * (len(weather) - 1)))]
+        angle = math.radians(w.wind_from_deg - bearing_deg(points[i], points[i + 1]))
+        # Forecast wind is for 10 m up; at bumper height it is closer to 60% of that.
+        headwind = 0.6 * w.wind_mps * math.cos(angle)
+        grade = max(-0.12, min(0.12, (heights[i + 1] - heights[i]) / dist))
+        out.append(Interval(dist, speed, grade, w.temp_c, max(0.0, heights[i]), headwind))
+    return out
+
+
+def interval_kwh(leg: Interval, u: Unknowns) -> float:
+    speed = leg.speed * u.speed
+    load = physics.road_load(
+        R1T_LIKE,
+        speed,
+        grade=leg.grade,
+        temp_c=leg.temp_c,
+        elevation_m=leg.elevation_m,
+        headwind=leg.headwind + u.wind_offset,
+    )
+    wheel = (load.aero * u.drag + load.rolling * u.rolling + load.grade) * speed
+    aux = R1T_LIKE.base_aux_w + physics.hvac_power(leg.temp_c) * u.aux
+    return physics.battery_power(R1T_LIKE, wheel, aux) * leg.distance_m / speed / 3.6e6
+
+
+def cumulative_kwh(intervals: list[Interval], u: Unknowns) -> list[float]:
+    return [0.0, *accumulate(interval_kwh(leg, u) for leg in intervals)]
+
+
+def charge_power_kw(soc: float) -> float:
+    """Assumed fast-charge curve: flat to 40%, then tapering."""
+    curve = [(0.0, 200.0), (0.4, 200.0), (0.6, 130.0), (0.8, 60.0), (1.0, 15.0)]
+    for (s0, p0), (s1, p1) in pairwise(curve):
+        if soc <= s1:
+            return p0 + (p1 - p0) * (soc - s0) / (s1 - s0)
+    return 15.0
+
+
+@lru_cache(maxsize=512)
+def _charge_table(station_kw: float) -> tuple[float, ...]:
+    """Minutes to charge from empty to each whole percent."""
+    step = R1T_LIKE.usable_kwh / 100
+    return (
+        0.0,
+        *accumulate(
+            step / min(charge_power_kw((p + 0.5) / 100), station_kw) * 60 for p in range(100)
+        ),
+    )
+
+
+def charge_minutes(start: float, end: float, station_kw: float) -> float:
+    table = _charge_table(station_kw)
+
+    def at(soc: float) -> float:
+        x = min(max(soc, 0.0), 1.0) * 100
+        i = min(int(x), 99)
+        return table[i] + (table[i + 1] - table[i]) * (x - i)
+
+    return max(0.0, at(end) - at(start))
+
+
+def find_candidates(
+    points: list[tuple[float, float]],
+    marks: list[float],
+    stations: list[Station],
+    max_detour_m: float = 5_000.0,
+    max_count: int = 45,
+) -> list[Candidate]:
+    """Good chargers near the route: the best one in each stretch of road."""
+    pad = 0.08
+    south, north = min(p[0] for p in points) - pad, max(p[0] for p in points) + pad
+    west, east = min(p[1] for p in points) - pad, max(p[1] for p in points) + pad
+    total = marks[-1]
+    stretch = max(8_000.0, total / max_count)
+    best: dict[int, tuple[float, Candidate]] = {}
+    for s in stations:
+        if not (south <= s.lat <= north and west <= s.lon <= east):
+            continue
+        dist, at = min(
+            (segment_distance_m((s.lat, s.lon), points[i], points[i + 1], marks[i], marks[i + 1]))
+            for i in range(len(points) - 1)
+        )
+        if dist > max_detour_m:
+            continue
+        c = Candidate(s, at, dist)
+        # Prefer power up to what the truck can use, several plugs and a short detour.
+        score = min(s.kw, 200.0) + min(s.ports, 8) * 6 - dist / 100
+        bin_ = int(at / stretch)
+        if bin_ not in best or score > best[bin_][0]:
+            best[bin_] = (score, c)
+    return sorted((c for _, c in best.values()), key=lambda c: c.at_m)
+
+
+def segment_distance_m(
+    p: tuple[float, float], a: tuple[float, float], b: tuple[float, float], at_a: float, at_b: float
+) -> tuple[float, float]:
+    """Distance from p to segment ab on a local flat projection, and where along the route."""
+    kx = 111_320 * math.cos(math.radians(p[0]))
+    ky = 110_540
+    ax, ay = (a[1] - p[1]) * kx, (a[0] - p[0]) * ky
+    bx, by = (b[1] - p[1]) * kx, (b[0] - p[0]) * ky
+    dx, dy = bx - ax, by - ay
+    length2 = dx * dx + dy * dy
+    f = 0.0 if length2 == 0 else max(0.0, min(1.0, -(ax * dx + ay * dy) / length2))
+    return math.hypot(ax + f * dx, ay + f * dy), at_a + (at_b - at_a) * f
+
+
+def interpolate(marks: list[float], values: list[float], at: float) -> float:
+    i = min(max(bisect.bisect_right(marks, at) - 1, 0), len(marks) - 2)
+    f = (at - marks[i]) / (marks[i + 1] - marks[i])
+    return values[i] + (values[i + 1] - values[i]) * f
+
+
+def detour_kwh(c: Candidate) -> float:
+    return c.detour_m * 1.3 / physics.M_PER_MI * 0.45
+
+
+def choose_stops(
+    marks: list[float],
+    planning_kwh: list[float],
+    candidates: list[Candidate],
+    start_soc: float,
+    reserve: float,
+) -> list[Stop] | None:
+    """Fastest feasible set of stops, or None if the trip cannot be done.
+
+    Works forward along the route. A state is (charger, arrival charge rounded down to a
+    whole percent); rounding down keeps every plan on the safe side.
+    """
+    pack = R1T_LIKE.usable_kwh
+    total = marks[-1]
+    energy = [interpolate(marks, planning_kwh, c.at_m) for c in candidates]
+    end_energy = planning_kwh[-1]
+
+    def leg_ok(start: float, soc: float, i: int, j: int | None) -> float | None:
+        """Charge left after driving from charger i (-1 = origin) to j (None = destination)."""
+        used = (end_energy if j is None else energy[j] + detour_kwh(candidates[j])) - start
+        if i >= 0:
+            used += detour_kwh(candidates[i])
+        left = soc - used / pack
+        return left if left >= reserve else None
+
+    if leg_ok(0.0, start_soc, -1, None) is not None:
+        return []
+
+    State = tuple[int, int]
+    cost: dict[State, float] = {}
+    came: dict[State, tuple[State | None, float]] = {}
+    for j in range(len(candidates)):
+        if (left := leg_ok(0.0, start_soc, -1, j)) is not None:
+            state = (j, int(left * 100))
+            cost[state] = 2 * candidates[j].detour_m * 1.3 / 13.4 / 60
+            came[state] = (None, start_soc)
+
+    best_end: tuple[float, State, float] | None = None
+    for i, c in enumerate(candidates):
+        for state in sorted(s for s in cost if s[0] == i):
+            arrive = state[1] / 100
+            for target in range(20, int(MAX_CHARGE * 100) + 1, 5):
+                depart = target / 100
+                if depart <= arrive:
+                    continue
+                now = cost[state] + STOP_OVERHEAD_MIN
+                now += charge_minutes(arrive, depart, c.station.kw)
+                if (best_end is None or now < best_end[0]) and leg_ok(
+                    energy[i], depart, i, None
+                ) is not None:
+                    best_end = (now, state, depart)
+                for j in range(i + 1, len(candidates)):
+                    left = leg_ok(energy[i], depart, i, j)
+                    if left is None:
+                        continue
+                    nxt = (j, int(left * 100))
+                    extra = now + 2 * candidates[j].detour_m * 1.3 / 13.4 / 60
+                    if extra < cost.get(nxt, math.inf):
+                        cost[nxt] = extra
+                        came[nxt] = (state, depart)
+
+    if best_end is None or total <= 0:
+        return None
+    stops: list[Stop] = []
+    at: State | None = best_end[1]
+    depart = best_end[2]
+    while at is not None:
+        c = candidates[at[0]]
+        arrive = at[1] / 100
+        stops.append(Stop(c, arrive, depart, charge_minutes(arrive, depart, c.station.kw)))
+        at, depart = came[at]
+    return stops[::-1]
+
+
+def simulate_plan(
+    marks: list[float], kwh: list[float], stops: list[Stop], start_soc: float
+) -> tuple[list[float], list[float]]:
+    """Charge at every mark, and on arrival at each stop and the destination.
+
+    Leaves every stop at the planned charge, whatever it arrived with.
+    """
+    pack = R1T_LIKE.usable_kwh
+    socs: list[float] = []
+    arrivals: list[float] = []
+    base_soc, base_kwh, extra, k = start_soc, 0.0, 0.0, 0
+    for mark, used in zip(marks, kwh, strict=True):
+        while k < len(stops) and stops[k].candidate.at_m <= mark:
+            c = stops[k].candidate
+            here = interpolate(marks, kwh, c.at_m)
+            arrivals.append(base_soc - (here - base_kwh + extra + detour_kwh(c)) / pack)
+            base_soc, base_kwh, extra = max(stops[k].depart_soc, arrivals[-1]), here, detour_kwh(c)
+            k += 1
+        socs.append(base_soc - (used - base_kwh + extra) / pack)
+    arrivals.append(socs[-1])
+    return socs, arrivals
+
+
+def percentile(sorted_values: list[float], q: float) -> float:
+    return sorted_values[min(len(sorted_values) - 1, int(q * len(sorted_values)))]
+
+
+def plan_from_intervals(
+    points: list[tuple[float, float]],
+    marks: list[float],
+    intervals: list[Interval],
+    stations: list[Station],
+    start_soc: float,
+    reserve: float,
+    seed: int = 7,
+) -> dict[str, Any]:
+    rng = random.Random(seed)
+    expected = cumulative_kwh(intervals, Unknowns())
+    draws = [cumulative_kwh(intervals, Unknowns.draw(rng)) for _ in range(DRAWS)]
+    pessimistic = [percentile(sorted(column), 0.9) for column in zip(*draws, strict=True)]
+    candidates = find_candidates(points, marks, stations)
+    stops = choose_stops(marks, pessimistic, candidates, start_soc, reserve)
+    feasible = stops is not None
+    plan = stops or []
+
+    soc, arrivals = simulate_plan(marks, expected, plan, start_soc)
+    runs = [simulate_plan(marks, d, plan, start_soc) for d in draws]
+    columns = [sorted(c) for c in zip(*(r[0] for r in runs), strict=True)]
+    drive_min = sum(leg.distance_m / leg.speed for leg in intervals) / 60
+    charge_min = sum(s.minutes + STOP_OVERHEAD_MIN for s in plan)
+    miles = marks[-1] / physics.M_PER_MI
+    flat = [Interval(i.distance_m, i.speed, 0.0, 20.0, 0.0, 0.0) for i in intervals]
+    mild = [
+        Interval(i.distance_m, i.speed, i.grade, 20.0, i.elevation_m, i.headwind) for i in intervals
+    ]
+    calm = [
+        Interval(i.distance_m, i.speed, i.grade, i.temp_c, i.elevation_m, 0.0) for i in intervals
+    ]
+    level = [
+        Interval(i.distance_m, i.speed, 0.0, i.temp_c, i.elevation_m, i.headwind) for i in intervals
+    ]
+    used = expected[-1]
+    return {
+        "feasible": feasible,
+        "miles": round(miles, 1),
+        "drive_minutes": round(drive_min),
+        "charge_minutes": round(charge_min),
+        "kwh": round(used, 1),
+        "wh_per_mi": round(used * 1000 / miles),
+        "arrive_soc": round(arrivals[-1], 3),
+        "arrive_soc_low": round(columns[-1][int(0.1 * DRAWS)], 3),
+        "arrive_soc_high": round(columns[-1][int(0.9 * DRAWS)], 3),
+        # Share of simulated trips that never drop below the reserve
+        "confidence": round(sum(min(r[1]) >= reserve - 0.005 for r in runs) / DRAWS, 3),
+        "energy_drivers_kwh": {
+            "flat_mild_calm": round(cumulative_kwh(flat, Unknowns())[-1], 1),
+            "hills": round(used - cumulative_kwh(level, Unknowns())[-1], 1),
+            "temperature": round(used - cumulative_kwh(mild, Unknowns())[-1], 1),
+            "wind": round(used - cumulative_kwh(calm, Unknowns())[-1], 1),
+        },
+        "stops": [
+            {
+                "name": s.candidate.station.name,
+                "network": s.candidate.station.network,
+                "city": s.candidate.station.city,
+                "lat": s.candidate.station.lat,
+                "lon": s.candidate.station.lon,
+                "kw": s.candidate.station.kw,
+                "ports": s.candidate.station.ports,
+                "mile": round(s.candidate.at_m / physics.M_PER_MI, 1),
+                "arrive_soc": round(arrivals[k], 3),
+                "depart_soc": round(max(s.depart_soc, arrivals[k]), 3),
+                "minutes": round(s.minutes + STOP_OVERHEAD_MIN),
+            }
+            for k, s in enumerate(plan)
+        ],
+        "chargers_near_route": len(candidates),
+        "profile": [
+            {
+                "mile": round(m / physics.M_PER_MI, 1),
+                "lat": round(p[0], 5),
+                "lon": round(p[1], 5),
+                "soc": round(s, 3),
+                "low": round(c[int(0.1 * DRAWS)], 3),
+                "high": round(c[int(0.9 * DRAWS)], 3),
+            }
+            for m, p, s, c in zip(marks, points, soc, columns, strict=True)
+        ],
+    }
+
+
+async def plan_trip(
+    providers: Providers, origin: Place, destination: Place, start_soc: float, reserve: float
+) -> dict[str, Any]:
+    route = await providers.route(origin, destination)
+    if sum(route.distances_m) < 1_000:
+        raise NotFoundError("Those places are less than a mile apart.")
+    if sum(route.distances_m) > 3_000_000:
+        raise NotFoundError("That trip is over 1,860 miles. Try a shorter leg.")
+    points, marks, speeds = resample(route)
+    n = min(10, max(2, int(marks[-1] / 60_000) + 1))
+    spots = [points[round(k * (len(points) - 1) / (n - 1))] for k in range(n)]
+    elevations, weather = await asyncio.gather(
+        providers.elevations(points), providers.weather(spots)
+    )
+    intervals = build_intervals(points, marks, speeds, elevations, weather)
+    updated, stations = load_stations()
+    plan = await asyncio.to_thread(
+        plan_from_intervals, points, marks, intervals, stations, start_soc, reserve
+    )
+    temps = [physics_f(w.temp_c) for w in weather]
+    return {
+        "origin": origin.label,
+        "destination": destination.label,
+        "start_soc": start_soc,
+        "reserve_soc": reserve,
+        "coldest_f": round(min(temps)),
+        "warmest_f": round(max(temps)),
+        "climb_ft": round(sum(max(0.0, b - a) for a, b in pairwise(smooth(elevations))) * 3.281),
+        "charger_data_updated": updated,
+        **plan,
+    }
+
+
+def physics_f(c: float) -> float:
+    return c * 9 / 5 + 32

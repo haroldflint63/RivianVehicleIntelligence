@@ -1,0 +1,164 @@
+{
+  "seeds_per_scenario": 200,
+  "drive_seconds": 720,
+  "systems": {
+    "baseline": {
+      "faults": 800,
+      "identified": 200,
+      "false_alarms_per_hour": 40.74,
+      "median_delay_s": 48.0,
+      "scenarios": {
+        "cooling_failure": {
+          "name": "Motor cooling failure",
+          "faulty": true,
+          "drives": 200,
+          "identified": 200,
+          "drives_with_false_alarm": 192,
+          "median_delay_s": 48.0
+        },
+        "sensor_glitch": {
+          "name": "Faulty temperature sensor",
+          "faulty": true,
+          "drives": 200,
+          "identified": 0,
+          "drives_with_false_alarm": 200,
+          "median_delay_s": null
+        },
+        "tire_leak": {
+          "name": "Slow tire leak",
+          "faulty": true,
+          "drives": 200,
+          "identified": 0,
+          "drives_with_false_alarm": 200,
+          "median_delay_s": null
+        },
+        "battery_wear": {
+          "name": "Weak battery cells",
+          "faulty": true,
+          "drives": 200,
+          "identified": 0,
+          "drives_with_false_alarm": 200,
+          "median_delay_s": null
+        },
+        "mountain_climb": {
+          "name": "Healthy mountain climb",
+          "faulty": false,
+          "drives": 200,
+          "identified": 0,
+          "drives_with_false_alarm": 200,
+          "median_delay_s": null
+        },
+        "winter_drive": {
+          "name": "Healthy winter drive",
+          "faulty": false,
+          "drives": 200,
+          "identified": 0,
+          "drives_with_false_alarm": 200,
+          "median_delay_s": null
+        },
+        "normal": {
+          "name": "Healthy commute",
+          "faulty": false,
+          "drives": 200,
+          "identified": 0,
+          "drives_with_false_alarm": 200,
+          "median_delay_s": null
+        }
+      }
+    },
+    "physics": {
+      "faults": 800,
+      "identified": 696,
+      "false_alarms_per_hour": 0.03,
+      "median_delay_s": 104.5,
+      "scenarios": {
+        "cooling_failure": {
+          "name": "Motor cooling failure",
+          "faulty": true,
+          "drives": 200,
+          "identified": 151,
+          "drives_with_false_alarm": 0,
+          "median_delay_s": 271
+        },
+        "sensor_glitch": {
+          "name": "Faulty temperature sensor",
+          "faulty": true,
+          "drives": 200,
+          "identified": 200,
+          "drives_with_false_alarm": 0,
+          "median_delay_s": 0.0
+        },
+        "tire_leak": {
+          "name": "Slow tire leak",
+          "faulty": true,
+          "drives": 200,
+          "identified": 191,
+          "drives_with_false_alarm": 0,
+          "median_delay_s": 82
+        },
+        "battery_wear": {
+          "name": "Weak battery cells",
+          "faulty": true,
+          "drives": 200,
+          "identified": 154,
+          "drives_with_false_alarm": 0,
+          "median_delay_s": 161.0
+        },
+        "mountain_climb": {
+          "name": "Healthy mountain climb",
+          "faulty": false,
+          "drives": 200,
+          "identified": 0,
+          "drives_with_false_alarm": 9,
+          "median_delay_s": null
+        },
+        "winter_drive": {
+          "name": "Healthy winter drive",
+          "faulty": false,
+          "drives": 200,
+          "identified": 0,
+          "drives_with_false_alarm": 0,
+          "median_delay_s": null
+        },
+        "normal": {
+          "name": "Healthy commute",
+          "faulty": false,
+          "drives": 200,
+          "identified": 0,
+          "drives_with_false_alarm": 0,
+          "median_delay_s": null
+        }
+      }
+    }
+  },
+  "cooling_operating_points": [
+    {
+      "slack_c": 3.0,
+      "alarm": 150.0,
+      "faults": 200,
+      "identified": 196,
+      "false_alarms_per_hour": 0.229
+    },
+    {
+      "slack_c": 4.0,
+      "alarm": 200.0,
+      "faults": 200,
+      "identified": 174,
+      "false_alarms_per_hour": 0.093
+    },
+    {
+      "slack_c": 5.0,
+      "alarm": 250.0,
+      "faults": 200,
+      "identified": 156,
+      "false_alarms_per_hour": 0.025
+    },
+    {
+      "slack_c": 6.0,
+      "alarm": 300.0,
+      "faults": 200,
+      "identified": 145,
+      "false_alarms_per_hour": 0.007
+    }
+  ]
+}

@@ -1,32 +1,13 @@
 #!/usr/bin/env bash
-# ─────────────────────────────────────────────────────────────────────
-# Vercel build script — fetches Flutter SDK and builds the web app.
-#
-# Required Vercel environment variable:
-#   WS_URL  e.g. wss://rivian-vehicle-intelligence-backend.onrender.com
-# ─────────────────────────────────────────────────────────────────────
+# Builds the web app on Vercel, which has no Flutter preinstalled.
 set -euo pipefail
 
-FLUTTER_VERSION="${FLUTTER_VERSION:-3.27.4}"
-FLUTTER_HOME="$HOME/flutter"
-
-if [ ! -d "$FLUTTER_HOME" ]; then
-  echo "==> Downloading Flutter $FLUTTER_VERSION"
-  git clone --depth 1 -b "$FLUTTER_VERSION" \
-      https://github.com/flutter/flutter.git "$FLUTTER_HOME"
+FLUTTER_VERSION="${FLUTTER_VERSION:-3.29.2}"
+if ! command -v flutter >/dev/null; then
+  git clone --quiet --depth 1 -b "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$HOME/flutter"
+  export PATH="$HOME/flutter/bin:$PATH"
 fi
 
-export PATH="$FLUTTER_HOME/bin:$PATH"
-flutter --disable-analytics
-flutter config --no-analytics
-
-cd flutter_app
+cd "$(dirname "$0")/flutter_app"
 flutter pub get
-
-WS_URL="${WS_URL:-ws://localhost:8765}"
-echo "==> Building Flutter Web with WS_URL=$WS_URL"
-flutter build web --release \
-  --dart-define=WS_URL="$WS_URL" \
-  --base-href /
-
-echo "==> Done. Output: flutter_app/build/web"
+flutter build web --release --no-web-resources-cdn
