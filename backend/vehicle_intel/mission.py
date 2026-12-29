@@ -259,6 +259,11 @@ def walk(path: tuple[tuple[float, float], ...], metres: list[float]) -> list[tup
     return out
 
 
+def mission_epoch(mission: Mission, seed: int) -> float:
+    """When a mission takes place. Fixed, so that a replay always has the same sky."""
+    return EPOCH + mission.epoch_offset_s + (seed % 97) * 60
+
+
 def build_world(mission: Mission, seed: int) -> World:
     total = WARMUP_S + mission.seconds
     fault = mission.vehicle_fault
@@ -283,7 +288,7 @@ def build_world(mission: Mission, seed: int) -> World:
     horizon += [zones[-1].horizon] * max(0, n - len(horizon))
     wifi += [zones[-1].wifi] * max(0, n - len(wifi))
 
-    start = EPOCH + mission.epoch_offset_s + (seed % 97) * 60
+    start = mission_epoch(mission, seed)
     usable = [s for s in snapshot() if s.at_operating_altitude]
     # The truck covers a few miles, so passes over the middle of the path are the candidates.
     middle = Observer(*path[n // 2])
@@ -657,7 +662,7 @@ def play(mission: Mission, seed: int, policy: Policy | None = None) -> dict[str,
         "seed": seed,
         "seconds": n,
         "speedup": mission.speedup,
-        "epoch": EPOCH + mission.epoch_offset_s + (seed % 97) * 60,
+        "epoch": mission_epoch(mission, seed),
         "min_elevation": mission.min_elevation,
         "base": mission.id.removesuffix("-custom"),
         "rain": mission.rain,

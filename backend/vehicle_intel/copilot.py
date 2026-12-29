@@ -69,7 +69,8 @@ mention them as something to watch, not as a fault.
 - Radio links, outages and messages are simulated. Satellite positions are calculated from public \
 orbits. A satellite overhead does not mean Amazon Leo service is available. You have no access to \
 Rivian or Amazon systems.
-- For questions about losing signal, switching links or stored messages, call get_connection.
+- For questions about losing signal, switching links, stored messages or how cellular alone would \
+have done, call get_connection.
 - How many weeks, months or miles a part has left is not known here. Say so if asked.
 - NHTSA complaints are unverified owner reports. Never call them defects or failure rates.
 - Answer in at most 3 short sentences of plain text. No markdown, no lists.
@@ -644,7 +645,7 @@ class Copilot:
     ) -> Answer:
         demo = MISSIONS["demo"]
         # Without a mission on screen, connection questions are about the end of the demo.
-        link = connection or Connection(demo, demo.seed, demo.seconds - 1)
+        link = connection or Connection(demo, demo.seed, demo.seconds - 1, on_screen=False)
 
         async def run_tool(name: str, args: dict[str, Any], drive: Drive, t: int) -> Any:
             if name in connected_tools.NAMES:

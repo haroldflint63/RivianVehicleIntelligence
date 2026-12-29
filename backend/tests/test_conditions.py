@@ -3,6 +3,7 @@
 import asyncio
 import json
 import time
+from dataclasses import replace
 
 import httpx
 import pytest
@@ -10,7 +11,7 @@ import pytest
 from tests.test_copilot import ask, call, say
 from vehicle_intel import conditions, connected_tools
 from vehicle_intel.connected_tools import Connection
-from vehicle_intel.mission import MISSIONS
+from vehicle_intel.mission import MISSIONS, play
 from vehicle_intel.providers import Place, Providers, UpstreamError
 from vehicle_intel.satellites import Constellation, ConstellationSource, snapshot
 from vehicle_intel.telemetry import ChartError
@@ -150,7 +151,16 @@ def test_status_never_mentions_the_future():
     assert early["outages_so_far"] == 0 and early["recovered"] == []
     later = connected_tools.connection_status(DEMO)
     assert later["outages_so_far"] == 1 and later["recovered"]
-    assert "seconds ago" in json.dumps(later)
+    assert "ago" in json.dumps(later)
+
+
+def test_status_keeps_a_switch_apart_from_a_satellite_handover():
+    got = connected_tools.connection_status(Connection(DEMO.mission, DEMO.seed, 330))
+    assert [x["what"] for x in got["switches_between_kinds_of_link"]] == ["5G to LEO satellite"]
+    assert got["moves_from_satellite_to_satellite_on_the_same_link"] >= 1
+    assert (
+        got["seconds_offline_so_far_if_it_had_only_cellular"] > got["seconds_offline_so_far"] + 60
+    )
 
 
 def test_losing_the_satellite_makes_things_worse():
@@ -180,11 +190,22 @@ def test_satellite_answer_names_its_source(tmp_path):
             transport=httpx.MockTransport(lambda _: httpx.Response(503))
         ) as client:
             source = ConstellationSource(client, cache_file=tmp_path / "x.csv")
-            return await connected_tools.satellites(None, DEMO, source, Providers(client))
+            return await connected_tools.satellites(
+                None, replace(DEMO, on_screen=False), source, Providers(client)
+            )
 
     got = asyncio.run(go())
     assert got["count_in_view"] == len(got["in_view_now"]) or got["count_in_view"] > 6
     assert "not whether Amazon Leo" in got["source"] and got["orbital_data"].startswith("snapshot")
+
+
+def test_a_mission_is_asked_about_its_own_sky():
+    c = Connection(DEMO.mission, DEMO.seed, 200)
+    got = asyncio.run(connected_tools.satellites(None, c, None, None))
+    shown = play(c.mission, c.seed)["series"]
+    assert shown["serving"][200] in [s["name"] for s in got["in_view_now"]]
+    assert got["count_in_view"] == shown["satellites"][200]
+    assert got["moment"] == "this point of the simulated drive"
 
 
 @pytest.mark.parametrize(

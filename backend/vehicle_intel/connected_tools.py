@@ -18,12 +18,21 @@ from .mission import (
     FLEET_EVENTS,
     WARMUP_S,
     Mission,
+    build_world,
     fleet_network,
+    mission_epoch,
     play,
+    policies,
+    run_network,
 )
 from .network import NetworkFault, Policy
 from .providers import Providers
-from .satellites import DEFAULT_MIN_ELEVATION, ConstellationSource, outlook
+from .satellites import (
+    DEFAULT_MIN_ELEVATION,
+    ConstellationSource,
+    outlook,
+    saved_constellation,
+)
 from .simulator import SCENARIOS, Injection, simulate
 from .telemetry import ChartError, correlation
 
@@ -111,6 +120,8 @@ class Connection:
     seed: int
     t: int
     policy: Policy = field(default_factory=Policy)
+    # False when it only serves as an example, because no mission is open.
+    on_screen: bool = True
 
     def drive(self) -> Drive:
         fault = self.mission.vehicle_fault
@@ -123,11 +134,24 @@ def _ago(seconds: int) -> str:
     return f"{seconds} seconds ago" if seconds < 90 else f"{round(seconds / 60, 1)} minutes ago"
 
 
+def _cellular_only_offline(c: Connection, t: int) -> int:
+    world = build_world(c.mission, c.seed)
+    ticks = run_network(world, policies(c.policy)["cellular"][1]).ticks
+    return sum(not x.connected for x in ticks[1 : t + 1])
+
+
 def connection_status(c: Connection) -> dict[str, Any]:
     p = play(c.mission, c.seed, c.policy)
     s, t = p["series"], min(c.t, p["seconds"] - 1)
     past = [e for e in p["events"] if e["t"] <= t]
-    moves = [e for e in past if e["kind"] in ("failover", "recovery", "outage", "handoff")]
+
+    def of(kind: str) -> list[dict[str, str]]:
+        return [
+            {"what": e["title"], "why": e["detail"], "when": _ago(t - e["t"])}
+            for e in past
+            if e["kind"] == kind
+        ]
+
     active = s["active"][t]
     link = list(p["links"].values())[active] if active >= 0 else None
     risk = s["risk"][t]
@@ -147,9 +171,13 @@ def connection_status(c: Connection) -> dict[str, Any]:
         "satellites_in_view": s["satellites"][t],
         "serving_satellite": s["serving"][t] or "none",
         "seconds_until_that_satellite_sets": s["seconds_left"][t],
-        "recent_changes": [
-            {"what": e["title"], "why": e["detail"], "when": _ago(t - e["t"])} for e in moves[-4:]
-        ],
+        "switches_between_kinds_of_link": of("failover")[-3:] or "none yet",
+        "outages": of("outage")[-2:] or "none yet",
+        "reconnections": of("recovery")[-2:],
+        # Kept to a count: a model asked why the truck switched links once explained one of these.
+        "moves_from_satellite_to_satellite_on_the_same_link": len(of("handoff")),
+        "seconds_offline_so_far": t - sum(s["connected"][1 : t + 1]),
+        "seconds_offline_so_far_if_it_had_only_cellular": _cellular_only_offline(c, t),
         "outages_so_far": len(outages),
         "recovered": [
             {"what": e["title"], "detail": e["detail"], "when": _ago(t - e["t"])}
@@ -311,10 +339,14 @@ async def satellites(
     else:
         lat, lon = c.mission.path[0]
         label = c.mission.place
-    now = time.time()
-    o = await asyncio.to_thread(
-        outlook, await source.get(), lat, lon, now, 6, DEFAULT_MIN_ELEVATION
-    )
+    # A mission has its own date, so its sky is the one the globe shows, not tonight's.
+    if c.on_screen and not place:
+        group, now = saved_constellation(), mission_epoch(c.mission, c.seed) + c.t
+        path = play(c.mission, c.seed, c.policy)["series"]
+        lat, lon = path["lat"][c.t], path["lon"][c.t]
+    else:
+        group, now = await source.get(), time.time()
+    o = await asyncio.to_thread(outlook, group, lat, lon, now, 6, DEFAULT_MIN_ELEVATION)
     gap = o["next_gap"]
     until = datetime.fromisoformat(gap["start"]).timestamp() - now if gap else 0
     # Which satellite that is up now stays up longest, and for how much longer.
@@ -322,6 +354,9 @@ async def satellites(
     return {
         "place": label,
         "time_utc": datetime.fromtimestamp(now, UTC).strftime("%H:%M"),
+        "moment": "this point of the simulated drive"
+        if c.on_screen and not place
+        else "right now, for real",
         "angle_limit_degrees": DEFAULT_MIN_ELEVATION,
         "in_view_now": [
             {"name": s["name"], "elevation_degrees": s["elevation"], "distance_km": s["range_km"]}

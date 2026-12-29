@@ -2,37 +2,80 @@
 
 [![CI](https://github.com/haroldflint63/RivianVehicleIntelligence/actions/workflows/ci.yml/badge.svg)](https://github.com/haroldflint63/RivianVehicleIntelligence/actions/workflows/ci.yml)
 
-A simulated electric pickup that finds its own faults with physics, warns early with machine learning, plans real road trips and explains itself.
+A simulated fleet of electric trucks that find their own faults, stay connected by switching between cellular and satellites, and keep their messages safe through an outage.
 
 **[Open the live demo](https://rivian-vehicle-intelligence.vercel.app)**
 
-![Overview: the cooling system turns yellow because the forecast expects an alarm within a minute](docs/overview.png)
+![Engineering demo: after 91 seconds offline, the truck has sent its 111 stored messages over a satellite link](docs/demo.png)
 
-> Independent project, not affiliated with Rivian. The trucks are simulated, using published R1T
-> mass and range plus my own estimates for everything else.
-> Routes, weather, chargers, recalls and complaints are real.
+> Independent project, not affiliated with Rivian or Amazon. The trucks, their radio links and their
+> faults are simulated. Satellite orbits, routes, weather, road closures, chargers, recalls and
+> complaints are real. A satellite overhead does not mean Amazon Leo offers service there.
 
 ## See it in 60 seconds
 
-1. **Overview.** Press play on the cooling failure. The radiator turns yellow at about 6:20 (forecast), then red at 7:18 (alarm).
-2. **Maintenance.** See which readings pushed the forecast up, and how often forecasts like it came true.
-3. **Live fleet.** Break a tire on any of 12 streaming trucks and wait for it to be caught.
-4. **Copilot.** Ask "Graph motor temperature against speed", then "Can I make it from San Francisco to Truckee?"
-5. **Model performance.** See where the machine learning helps, and where a straight line is just as good.
+Press **Run Engineering Demo**. In one minute a truck:
+
+1. drives into the mountains while real Amazon Leo orbits pass overhead,
+2. predicts that cellular is about to drop and moves to a satellite link first,
+3. gets an early warning about its motor, then loses every link just as the alarm fires,
+4. stores 111 messages, reconnects, sends the alarm first and catches up in 2 seconds.
+
+Then open the **Simulation Lab** and break something yourself, at any second. The same run number always gives the same result.
+
+| Also worth a look | |
+|---|---|
+| **Satellite Intelligence** | 3D globe of about 450 satellites. Run time at 300×, or jump to a pass |
+| **Network Operations** | Twelve trucks through a broker outage, minute by minute |
+| **Overview** | A 3D truck whose cooling system turns yellow (forecast) before it turns red (alarm) |
+| **Trip planner** | Real roads, weather alerts, closures and chargers, compared six ways |
+| **Copilot** | Ask "What if the satellite link fails now?" |
+
+![Satellite Intelligence: satellites a truck in Los Angeles can see, with one selected](docs/satellites.png)
 
 ## What it does
 
+- **Tracks satellites.** SGP4 turns public CelesTrak orbits into positions, passes and gaps. Tests hold it to [Skyfield](https://rhodesmill.org/skyfield/) within 0.02° and 2 seconds.
+- **Chooses a link.** Each second it scores 5G, LTE, Wi-Fi and satellite on latency, loss, bandwidth, power and signal. It waits before switching, so it doesn't flap.
+- **Keeps messages through an outage.** Sequence numbers, storage on the truck, alerts first, backoff, and a confirmation only after the database has saved it.
+- **Speaks real MQTT.** The same protocol code runs in the simulator and against a Mosquitto broker, with AWS IoT Core topic names and device shadows.
 - **Finds faults by comparing each sensor with physics.** A motor that is hot because it is climbing is fine. A motor hotter than the climb explains has a cooling problem.
 - **Warns before the alarm.** XGBoost estimates the chance that a physics alarm fires in the next 30 to 120 seconds. It can't raise or silence an alarm.
 - **Shows its reasons.** Every forecast comes with exact SHAP values, other possible causes and a next step.
 - **Streams 12 trucks over one WebSocket.** If the server dies, another carries on from the same second, with no database.
-- **Plans real trips** on real roads, hills, forecast weather and 8,521 fast chargers, and compares four ways to drive them.
+- **Plans real trips** on real roads, hills, forecast weather and 8,521 fast chargers, and compares six ways to drive them. Weather alerts and California road closures are checked live.
 - **Answers questions with checked numbers.** The copilot must look facts up, and code checks every number in its answer. It can draw charts, but only from a fixed set of chart types.
 - **Also:** a 3D truck with x-ray, exploded and heat views, CSV import and export, PDF health reports, voice questions, and NHTSA recalls and complaints.
 
 ## Does it work?
 
-The simulator knows what it broke and when, so everything can be graded on drives that were never used for tuning.
+### Measured, on real software
+
+`docker compose up` runs trucks, a Mosquitto broker, an ingest worker and a database. CI starts that stack, stops the broker for at least 12 seconds, starts it again and fails if one message is lost. Then it runs a load test, cutting off one truck in ten:
+
+| Trucks | Messages | Lost | P50 | P95 | P99 |
+|---|---|---|---|---|---|
+| 12 | 144 | 0 | 52 ms | 53 ms | 54 ms |
+| 50 | 600 | 0 | 52 ms | 54 ms | 55 ms |
+| 100 | 1,200 | 0 | 21 ms | 54 ms | 55 ms |
+| 500 | 6,000 | 0 | 21 ms | 22 ms | 24 ms |
+
+This is the time from sending a reading to its confirmation, after the database commit, for trucks that stayed connected. It ran on a GitHub Actions machine with 4 processors, all on one computer, so it includes no real network. Each run lasted 12 seconds.
+
+### Simulated
+
+The simulator knows what it broke and when, so everything below can be graded on drives that were never used for tuning.
+
+**Choosing a link**, on 280 drives over seven roads:
+
+| | Mean time offline | Drives never offline |
+|---|---|---|
+| Cellular only | 275 s | 0 |
+| Satellite, after cellular dies | 91 s | 0 |
+| Score every link | 82 s | 51 |
+| Score, and act on predictions | **81 s** | **73** |
+
+The satellite does most of the work. Predicting outages helped on 83 drives and hurt on 48. The predictor announced 482 of 488 outages, typically 20 seconds ahead, with 2.3 false warnings an hour. XGBoost was only slightly better at it than logistic regression. [Details](docs/connectivity.md).
 
 **Physics alarms**, on 1,400 drives:
 
@@ -55,24 +98,33 @@ The machine learning earns its place mainly on battery faults. For cooling, a tr
 
 **What this doesn't prove:** the simulator, detectors and training data share the same equations. Real vehicle data would be harder.
 
-![Trip planner with four options, route, charging stop and confidence band](docs/trip.png)
+![Overview: the cooling system turns yellow because the forecast expects an alarm within a minute](docs/overview.png)
+
+![Trip planner: six options, the chance of arriving, and a live blizzard warning](docs/trip.png)
 
 ## How it works
 
 ```mermaid
 flowchart LR
-  UI[Flutter web app<br/>+ three.js truck] -->|scenario + seed| API[FastAPI on Vercel]
+  UI[Flutter web app<br/>+ three.js truck and globe] -->|scenario + seed| API[FastAPI on Vercel]
   UI <-->|WebSocket| LIVE[Live fleet] --> SIM
   API --> SIM[Seeded simulator] --> DET[Physics detectors] --> ML[Early-warning models<br/>+ SHAP]
   API --> TRIP[Trip planner] --> EXT[OSRM, Open-Meteo,<br/>charger snapshot]
   API --> COP[Copilot] -->|tools| DET & ML & TRIP & NHTSA
   COP --> GROQ[Groq models]
+  API --> MIS[Missions] --> NET[Link manager] & DEL[Delivery protocol]
+  MIS --> SAT[SGP4 orbits] --> CEL[CelesTrak]
+  subgraph Docker Compose, not on Vercel
+    V[Trucks] <-->|MQTT| B[Mosquitto or<br/>AWS IoT Core] <--> I[Ingest worker] --> DB[(SQLite)]
+  end
+  DEL -. same code .- V & I
 ```
 
 | Read more | |
 |---|---|
 | [Engineering decisions](docs/engineering-decisions.md) | What I chose, what it cost, and what I left out |
 | [Architecture](docs/architecture.md) | How the parts fit, and what happens when one fails |
+| [Connectivity](docs/connectivity.md) | Satellites, link choice, message delivery, recovery, outage prediction |
 | [Machine learning](docs/machine-learning.md) | Data, leakage rules, results, limits |
 | [API](docs/api.md), [live protocol](docs/live-protocol.md) | Endpoints and the WebSocket |
 | [Testing](docs/testing.md) | What is tested, and what isn't |
@@ -89,7 +141,15 @@ pip install -e ".[dev]"
 python scripts/serve.py        # http://localhost:8000, API docs at /api/docs
 ```
 
-The copilot's AI is optional: copy `.env.example` to `.env` and add a free [Groq](https://console.groq.com) key.
+The copilot's AI is optional: copy `.env.example` to `backend/.env` and add a free [Groq](https://console.groq.com) key. Nothing else needs a key.
+
+To run the MQTT side too, with Docker:
+
+```bash
+docker compose up --build            # app on :8000, ingest health on :8081
+docker compose stop broker           # break it, wait, then start it again
+python backend/scripts/compose_check.py   # or let a script do it and check
+```
 
 ```bash
 pytest                                      # engine tests and quality gates
@@ -101,6 +161,9 @@ cd ../e2e && npm install && npm test        # browser tests, with the server run
 
 ## Limits
 
+- No real truck, satellite terminal or AWS account was used. The AWS IoT connection follows its documentation but has only been run against Mosquitto.
+- Link quality comes from a model with assumed latency, loss and power for each link, not from field measurements.
+- Cellular dead zones along a trip are guessed from hills and distance to towns, because no carrier publishes free coverage data.
 - Live trucks run at ten times real speed, for one simulated hour. Resuming works by recomputing the simulation, which real trucks would replace with a stored event log.
 - The motor, battery and drag values are estimates tuned so that 60 mph matches the published 314-mile range.
 - Trips ignore traffic, charger outages and towing. Charging cost assumes one price everywhere.
@@ -110,4 +173,4 @@ cd ../e2e && npm install && npm test        # browser tests, with the server run
 
 ## Data
 
-[OSRM](https://project-osrm.org) and [OpenStreetMap](https://www.openstreetmap.org/copyright) (routes and map), [Open-Meteo](https://open-meteo.com) (weather, elevation, place search), [US DOE Alternative Fuel Stations](https://afdc.energy.gov/stations) (chargers), [NHTSA](https://www.nhtsa.gov/recalls) (recalls and complaints). The truck model is my own; it is drawn with [three.js](https://threejs.org) (MIT). Barlow font under the [SIL Open Font License](flutter_app/assets/fonts/OFL.txt). Code is [MIT](LICENSE).
+[OSRM](https://project-osrm.org) and [OpenStreetMap](https://www.openstreetmap.org/copyright) (routes and map), [Open-Meteo](https://open-meteo.com) (weather, elevation, place search), [US DOE Alternative Fuel Stations](https://afdc.energy.gov/stations) (chargers), [NHTSA](https://www.nhtsa.gov/recalls) (recalls and complaints), [CelesTrak](https://celestrak.org) (satellite orbits), [National Weather Service](https://www.weather.gov/documentation/services-web-api) (alerts), [Caltrans](https://cwwp2.dot.ca.gov) (closures), [Natural Earth](https://www.naturalearthdata.com) (globe outlines). The truck model is my own; it and the globe are drawn with [three.js](https://threejs.org) (MIT). Barlow font under the [SIL Open Font License](flutter_app/assets/fonts/OFL.txt). Code is [MIT](LICENSE).

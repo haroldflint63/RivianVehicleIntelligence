@@ -20,6 +20,16 @@
 
 **The charger list is a committed snapshot.** No key and no rate limit, but new chargers need a [refresh](../backend/scripts/refresh_chargers.py).
 
+**Confirm after the database commit, not after MQTT.** MQTT's own confirmation only says the broker has the message. If the worker crashed next, the message would be gone. Trucks keep each message until the worker says it is saved. The cost is an extra message each way.
+
+**One delivery protocol, two places.** The simulator and the MQTT clients run the same code, so the demo shows the behaviour that the Docker tests check.
+
+**Satellite positions are worked out twice.** The server uses SGP4 for passes and missions, and the browser uses its own copy so time can be scrubbed without requests. Shared test data keeps them within 0.1 km.
+
+**Missions use saved orbits and a fixed date.** Live orbits would make yesterday's replay different today.
+
+**A link must be clearly better for 5 seconds before a switch.** Without this, a truck at the edge of coverage switched back and forth. The cost is staying a little longer on a fading link.
+
 ## Left out on purpose
 
 | Idea | Why not |
@@ -27,6 +37,8 @@
 | PostgreSQL | Nothing needs storing. Drives are recomputed, and preferences stay in the browser. See [data storage](database.md) |
 | Smartcar connection | It needs a developer account and an owner's consent. I can't test it, so I don't claim it. CSV import covers outside data |
 | TomTom traffic and charger availability | It needs a key and has a quota. Trips say they ignore traffic |
+| A coverage map for Amazon Leo | None is published. The app shows where satellites are and says that is not service |
+| Real AWS resources | They can cost money and need an account. Mosquitto accepts the same topics |
 | Remaining useful life | No simulated part wears out over months, so any number would be invented |
 | Tuning models on the test drives | It would make the scores look better and mean less |
 
@@ -34,5 +46,7 @@
 
 - **"154 warnings per hour."** The copilot turned "154 of 160 alarms" into a rate. The number check passed, because 154 was real. The tool now returns finished sentences instead of bare numbers.
 - **The chart that wasn't there.** One prompt line made a smaller model describe charts it had never drawn. The instruction now arrives only with a real chart, and code removes such sentences.
+- **The terminal that switched itself off.** With cellular gone, the forecast said "cellular is steady" and shut the satellite terminal down. There is now no forecast without a signal.
+- **The lines that never appeared.** three.js can't lengthen an existing line, so satellite links were cut off without an error. Only a screenshot showed it.
 - **A crash reported as bad input.** Sorting chargers failed when two were equally far away, and a broad error handler called it an invalid argument. It is fixed, tested, and now logged.
 - **Healthy, with an alarm coming.** The Overview said every system matched while the forecast was at 95%. It now shows the early warning.

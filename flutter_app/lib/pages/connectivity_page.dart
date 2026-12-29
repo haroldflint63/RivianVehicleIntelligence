@@ -91,12 +91,20 @@ class _MeasuredState extends State<_Measured> {
   static const _tries = 12;
   List<int> _times = [];
   bool _busy = false;
+  Timer? _first;
   String? _error;
 
   @override
   void initState() {
     super.initState();
-    unawaited(_measure());
+    // The first moments of a page are busy, and would be timed as if the server were slow.
+    _first = Timer(const Duration(seconds: 2), () => unawaited(_measure()));
+  }
+
+  @override
+  void dispose() {
+    _first?.cancel();
+    super.dispose();
   }
 
   Future<void> _measure() async {
@@ -240,6 +248,7 @@ class _Load extends StatelessWidget {
                         '${_n((x['latency_ms_always_connected'] as Json)[q]).round()} ms',
                     ],
                 ],
+                phone: const [0, 3, 4, 5, 6],
               ),
               const SizedBox(height: 10),
               Text(

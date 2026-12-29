@@ -456,13 +456,29 @@ class MissionEvents extends StatelessWidget {
 }
 
 /// A plain table that scrolls sideways when it has to.
-class DataGrid extends StatelessWidget {
-  const DataGrid(this.head, this.rows, {super.key, this.strong});
+class DataGrid extends StatefulWidget {
+  const DataGrid(this.head, this.rows, {super.key, this.strong, this.phone});
   final List<String> head;
   final List<List<String>> rows;
 
   /// The row to emphasise.
   final int? strong;
+
+  /// The columns to keep when there is little room. Without it, the table scrolls sideways.
+  final List<int>? phone;
+
+  @override
+  State<DataGrid> createState() => _DataGridState();
+}
+
+class _DataGridState extends State<DataGrid> {
+  final _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -481,32 +497,43 @@ class DataGrid extends StatelessWidget {
       ),
     );
     return LayoutBuilder(
-      builder:
-          (context, box) => SingleChildScrollView(
+      builder: (context, box) {
+        final full = 150 + 74.0 * (widget.head.length - 1);
+        final short = widget.phone != null && box.maxWidth < full;
+        final columns = short ? widget.phone! : [for (var i = 0; i < widget.head.length; i++) i];
+        final scrolls = !short && box.maxWidth < full;
+        return Scrollbar(
+          controller: _scroll,
+          thumbVisibility: scrolls, // otherwise nothing says there is more to the right
+          child: SingleChildScrollView(
+            controller: _scroll,
             scrollDirection: Axis.horizontal,
+            padding: EdgeInsets.only(bottom: scrolls ? 10 : 0),
             child: SizedBox(
-              width: max(box.maxWidth, 150 + 74.0 * (head.length - 1)),
+              width: scrolls ? full : box.maxWidth,
               child: Table(
-                columnWidths: const {0: FlexColumnWidth(1.9)},
+                columnWidths: {0: FlexColumnWidth(short ? 1.2 : 1.9)},
                 defaultVerticalAlignment: TableCellVerticalAlignment.middle,
                 border: TableBorder(horizontalInside: BorderSide(color: p.line)),
                 children: [
                   TableRow(
                     children: [
-                      for (final (i, h) in head.indexed) cell(h, header: true, first: i == 0),
+                      for (final i in columns) cell(widget.head[i], header: true, first: i == 0),
                     ],
                   ),
-                  for (final (r, row) in rows.indexed)
+                  for (final (r, row) in widget.rows.indexed)
                     TableRow(
                       children: [
-                        for (final (i, v) in row.indexed)
-                          cell(v, first: i == 0, bold: i == 0 || r == strong),
+                        for (final i in columns)
+                          cell(row[i], first: i == 0, bold: i == 0 || r == widget.strong),
                       ],
                     ),
                 ],
               ),
             ),
           ),
+        );
+      },
     );
   }
 }
