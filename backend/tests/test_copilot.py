@@ -94,7 +94,7 @@ def test_all_models_down_still_gives_the_real_alert():
 
 def test_repeated_answer_is_shown_once():
     answer, _ = ask([say("All good here.All good here.")])
-    assert answer.text == "All good here."
+    assert answer.text.count("All good here.") == 1
 
 
 def test_no_key_makes_no_calls():
@@ -104,10 +104,26 @@ def test_no_key_makes_no_calls():
 
 def test_bad_tool_arguments_do_not_crash():
     answer, sent = ask([call("estimate_range", '{"speed_mph": "fast"}'), say("Try again.")])
-    assert answer.text == "Try again."
+    assert answer.text.startswith("Try again.")
     assert "not valid" in sent[1]["messages"][-1]["content"]
+
+
+def test_real_alerts_are_sent_even_if_the_model_never_looks_them_up():
+    _, sent = ask([say("Fine.")])
+    assert "Motor cooling is failing" in sent[0]["messages"][0]["content"]
+
+
+def test_forgotten_alert_is_added_to_the_answer():
+    answer, _ = ask([say("The trip is fine.")])
+    assert "Active alert: Motor cooling is failing" in answer.text
+
+
+def test_mentioned_alert_is_not_repeated():
+    answer, _ = ask([say("Your motor cooling is failing, ease off.")])
+    assert "Active alert:" not in answer.text
 
 
 def test_copilot_cannot_see_the_future():
     _, sent = ask([call("get_vehicle_status"), say("Fine.")], t=60)
     assert json.loads(sent[1]["messages"][-1]["content"])["active_alerts"] == "none"
+    assert "cooling" not in sent[0]["messages"][0]["content"].lower()
