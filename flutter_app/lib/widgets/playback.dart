@@ -147,10 +147,14 @@ class DriveScaffold extends StatelessWidget {
     required this.lead,
     required this.builder,
     this.trailing,
+    this.action,
   });
   final DriveController controller;
   final String title, lead;
   final Widget? trailing;
+
+  /// Shown beside the drive picker.
+  final Widget? action;
   final List<Widget> Function(BuildContext, Drive) builder;
 
   @override
@@ -164,7 +168,11 @@ class DriveScaffold extends StatelessWidget {
         lead: lead,
         trailing: trailing,
         children: [
-          if (c.scenarios.isNotEmpty) DrivePicker(c),
+          Wrap(
+            spacing: 12,
+            runSpacing: 10,
+            children: [if (action != null) action!, if (c.scenarios.isNotEmpty) DrivePicker(c)],
+          ),
           const SizedBox(height: 16),
           if (c.error != null) ...[
             ErrorNotice(c.error!, onRetry: () => unawaited(c.start())),

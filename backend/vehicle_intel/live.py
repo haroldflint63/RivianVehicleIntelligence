@@ -66,7 +66,9 @@ COLUMNS = (
 
 class InjectionIn(BaseModel):
     truck: int = Field(ge=0, lt=len(TRUCKS))
-    fault: Literal["motor_cooling", "motor_temp_sensor", "tire_leak", "pack_resistance"]
+    fault: Literal[
+        "motor_cooling", "motor_temp_sensor", "tire_leak", "pack_resistance", "pack_overheat"
+    ]
     at: int = Field(ge=START_AT, lt=LIVE_SECONDS)
 
 
@@ -81,7 +83,9 @@ class Start(BaseModel):
 class Inject(BaseModel):
     type: Literal["inject"]
     truck: int = Field(ge=0, lt=len(TRUCKS))
-    fault: Literal["motor_cooling", "motor_temp_sensor", "tire_leak", "pack_resistance"]
+    fault: Literal[
+        "motor_cooling", "motor_temp_sensor", "tire_leak", "pack_resistance", "pack_overheat"
+    ]
 
 
 class Ping(BaseModel):

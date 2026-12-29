@@ -290,6 +290,52 @@ class PackResistanceMonitor:
         )
 
 
+class PackThermalMonitor:
+    """Compares how fast the pack warms with how fast its own current should warm it."""
+
+    WINDOW_S = 60
+    ALARM_C = 1.2  # unexplained rise over the window
+    HOLD_S = 5
+
+    def __init__(self, spec: VehicleSpec = R1T_LIKE) -> None:
+        self._spec = spec
+        self._temps: deque[float] = deque(maxlen=self.WINDOW_S + 1)
+        self._explained: deque[float] = deque(maxlen=self.WINDOW_S)
+        self._smooth: float | None = None
+        self._held = 0
+        self._reported = False
+
+    def update(self, r: Reading) -> Event | None:
+        s = self._smooth
+        self._smooth = r.pack_temp_c if s is None else s + (r.pack_temp_c - s) * 0.1
+        self._temps.append(self._smooth)
+        resistance = physics.pack_resistance(self._spec, r.pack_temp_c)
+        heat = physics.pack_heat(r.current_a, resistance, r.pack_temp_c)
+        self._explained.append(heat / physics.PACK_J_PER_K)
+        if self._reported or len(self._temps) <= self.WINDOW_S:
+            return None
+        rise = self._temps[-1] - self._temps[0]
+        extra = rise - sum(self._explained)
+        self._held = self._held + 1 if extra > self.ALARM_C else 0
+        if self._held < self.HOLD_S:
+            return None
+        self._reported = True
+        return Event(
+            r.t,
+            "BATT-02",
+            "critical",
+            "Battery is heating without a cause",
+            f"The pack warmed {rise * 9 / 5:.1f} °F in a minute. The power it delivered explains "
+            f"only {sum(self._explained) * 9 / 5:.1f} °F of that.",
+            "Stop somewhere safe and open, get everyone out, and call for service.",
+            Fault.PACK_HEAT,
+            {
+                "pack_temp_f": round(c_to_f(r.pack_temp_c), 1),
+                "unexplained_f_per_min": round(extra * 9 / 5, 1),
+            },
+        )
+
+
 class ColdPackAdvisor:
     """Not a fault: a cold pack charges slowly, so suggest warming it first."""
 

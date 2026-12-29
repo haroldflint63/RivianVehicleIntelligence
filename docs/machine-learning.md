@@ -6,6 +6,8 @@ The chance that a **physics alarm will fire within the next 30, 60 or 120 second
 
 The models never raise or silence an alarm. If they were wrong every time, the alarms would work exactly as before.
 
+A separate model predicts losing cellular. It is described in [connectivity](connectivity.md#predicting-outages).
+
 ## Data
 
 Everything is simulated. No real vehicle data is used anywhere.

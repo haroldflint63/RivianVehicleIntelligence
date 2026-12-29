@@ -22,6 +22,7 @@ class Fault(StrEnum):
     SENSOR = "motor_temp_sensor"
     TIRE = "tire_leak"
     BATTERY = "pack_resistance"
+    PACK_HEAT = "pack_overheat"
 
 
 @dataclass(frozen=True)
@@ -271,7 +272,10 @@ def simulate(
         current = physics.pack_current(ocv, resistance, power)
         voltage = ocv - current * resistance
         soc = max(0.0, soc - current * ocv / 3.6e6 / spec.usable_kwh)
-        pack_temp += (current * current * resistance + 900.0 * (pack_temp < 15.0)) / 700_000.0
+        pack_heat = physics.pack_heat(current, resistance, pack_temp)
+        if since.get(Fault.PACK_HEAT, -1) >= 0:
+            pack_heat += 45_000.0 * min(1.0, since[Fault.PACK_HEAT] / 60.0)
+        pack_temp += pack_heat / physics.PACK_J_PER_K
 
         # Tires warm with speed and gain pressure
         tire_heat += (min(speed / 30.0, 1.0) * 3.0 - tire_heat) / 400.0

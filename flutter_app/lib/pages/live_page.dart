@@ -11,7 +11,8 @@ import '../widgets/truck_diagram.dart';
 const _faults = {
   'motor_cooling': ('Coolant pump', Icons.thermostat_outlined),
   'tire_leak': ('Tire', Icons.tire_repair_outlined),
-  'pack_resistance': ('Battery', Icons.battery_alert_outlined),
+  'pack_resistance': ('Battery cells', Icons.battery_alert_outlined),
+  'pack_overheat': ('Battery cooling', Icons.local_fire_department_outlined),
   'motor_temp_sensor': ('Sensor', Icons.sensors_off_outlined),
 };
 
@@ -19,6 +20,7 @@ const _broke = {
   'motor_cooling': 'coolant pump failure',
   'tire_leak': 'tire leak',
   'pack_resistance': 'battery fault',
+  'pack_overheat': 'battery cooling failure',
   'motor_temp_sensor': 'sensor fault',
 };
 

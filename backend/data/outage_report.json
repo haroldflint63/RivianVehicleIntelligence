@@ -1,0 +1,277 @@
+{
+ "horizon_s": 60,
+ "roads": {
+  "train": 780,
+  "calibration": 270,
+  "test": 480,
+  "canyon": 160
+ },
+ "road_seconds": 900,
+ "rows": {
+  "train": 163564,
+  "calibration": 56458,
+  "test": 101105,
+  "canyon": 28031
+ },
+ "positive_share": {
+  "train": 0.1022,
+  "calibration": 0.1042,
+  "test": 0.0977,
+  "canyon": 0.375
+ },
+ "false_warning_budget_per_hour": 2.0,
+ "models": {
+  "Signal is weak": {
+   "threshold": 0.637,
+   "roc_auc": 0.78,
+   "pr_auc": 0.3886,
+   "precision": 0.664,
+   "recall": 0.178,
+   "f1": 0.28,
+   "confusion": [
+    [
+     90336,
+     890
+    ],
+    [
+     8124,
+     1755
+    ]
+   ],
+   "outages": 488,
+   "outages_announced": 481,
+   "false_warnings_per_hour": 1.9,
+   "median_lead_s": 9.0
+  },
+  "Straight-line trend": {
+   "threshold": 2.8661,
+   "roc_auc": 0.6833,
+   "pr_auc": 0.3597,
+   "precision": 0.748,
+   "recall": 0.202,
+   "f1": 0.318,
+   "confusion": [
+    [
+     90556,
+     670
+    ],
+    [
+     7885,
+     1994
+    ]
+   ],
+   "outages": 488,
+   "outages_announced": 454,
+   "false_warnings_per_hour": 1.36,
+   "median_lead_s": 14.0
+  },
+  "Logistic regression": {
+   "threshold": 0.5105,
+   "roc_auc": 0.8197,
+   "pr_auc": 0.502,
+   "precision": 0.79,
+   "recall": 0.254,
+   "f1": 0.384,
+   "confusion": [
+    [
+     90558,
+     668
+    ],
+    [
+     7369,
+     2510
+    ]
+   ],
+   "outages": 488,
+   "outages_announced": 484,
+   "false_warnings_per_hour": 1.53,
+   "median_lead_s": 15.0,
+   "brier": 0.0659
+  },
+  "XGBoost": {
+   "threshold": 0.5722,
+   "roc_auc": 0.8248,
+   "pr_auc": 0.5124,
+   "precision": 0.808,
+   "recall": 0.256,
+   "f1": 0.388,
+   "confusion": [
+    [
+     90626,
+     600
+    ],
+    [
+     7353,
+     2526
+    ]
+   ],
+   "outages": 488,
+   "outages_announced": 478,
+   "false_warnings_per_hour": 1.63,
+   "median_lead_s": 19.0,
+   "brier": 0.0647
+  }
+ },
+ "unseen_road": {
+  "Signal is weak": {
+   "threshold": 0.637,
+   "roc_auc": 0.6533,
+   "pr_auc": 0.5902,
+   "precision": 0.873,
+   "recall": 0.14,
+   "f1": 0.241,
+   "confusion": [
+    [
+     17304,
+     215
+    ],
+    [
+     9039,
+     1473
+    ]
+   ],
+   "outages": 541,
+   "outages_announced": 520,
+   "false_warnings_per_hour": 1.72,
+   "median_lead_s": 10.0
+  },
+  "Straight-line trend": {
+   "threshold": 2.8661,
+   "roc_auc": 0.6315,
+   "pr_auc": 0.5393,
+   "precision": 0.84,
+   "recall": 0.161,
+   "f1": 0.271,
+   "confusion": [
+    [
+     17196,
+     323
+    ],
+    [
+     8815,
+     1697
+    ]
+   ],
+   "outages": 541,
+   "outages_announced": 494,
+   "false_warnings_per_hour": 1.22,
+   "median_lead_s": 11.5
+  },
+  "Logistic regression": {
+   "threshold": 0.5105,
+   "roc_auc": 0.684,
+   "pr_auc": 0.6356,
+   "precision": 0.883,
+   "recall": 0.214,
+   "f1": 0.344,
+   "confusion": [
+    [
+     17222,
+     297
+    ],
+    [
+     8265,
+     2247
+    ]
+   ],
+   "outages": 541,
+   "outages_announced": 535,
+   "false_warnings_per_hour": 1.44,
+   "median_lead_s": 14.0,
+   "brier": 0.234
+  },
+  "XGBoost": {
+   "threshold": 0.5722,
+   "roc_auc": 0.6835,
+   "pr_auc": 0.6342,
+   "precision": 0.881,
+   "recall": 0.22,
+   "f1": 0.352,
+   "confusion": [
+    [
+     17208,
+     311
+    ],
+    [
+     8200,
+     2312
+    ]
+   ],
+   "outages": 541,
+   "outages_announced": 529,
+   "false_warnings_per_hour": 1.69,
+   "median_lead_s": 17.0,
+   "brier": 0.2323
+  }
+ },
+ "in_app": {
+  "threshold": 0.5,
+  "roc_auc": 0.8248,
+  "pr_auc": 0.5124,
+  "precision": 0.764,
+  "recall": 0.29,
+  "f1": 0.42,
+  "confusion": [
+   [
+    90342,
+    884
+   ],
+   [
+    7018,
+    2861
+   ]
+  ],
+  "outages": 488,
+  "outages_announced": 482,
+  "false_warnings_per_hour": 2.28,
+  "median_lead_s": 20.0
+ },
+ "reliability": [
+  {
+   "predicted": 0.024,
+   "observed": 0.02,
+   "n": 42673
+  },
+  {
+   "predicted": 0.089,
+   "observed": 0.081,
+   "n": 44239
+  },
+  {
+   "predicted": 0.203,
+   "observed": 0.197,
+   "n": 7601
+  },
+  {
+   "predicted": 0.39,
+   "observed": 0.377,
+   "n": 2847
+  },
+  {
+   "predicted": 0.593,
+   "observed": 0.582,
+   "n": 1466
+  },
+  {
+   "predicted": 0.793,
+   "observed": 0.809,
+   "n": 1293
+  },
+  {
+   "predicted": 0.957,
+   "observed": 0.976,
+   "n": 986
+  }
+ ],
+ "importance": {
+  "Signal on the other cellular network": 0.687,
+  "Signal now": 0.363,
+  "Signal trend, last 10 s": 0.23,
+  "Signal trend, last 30 s": 0.117,
+  "Packet loss, last 10 s": 0.098,
+  "Lowest signal, last 30 s": 0.042,
+  "Latency compared with the last minute": 0.041,
+  "Signal variation, last 30 s": 0.033,
+  "Average signal, last 10 s": 0.022
+ }
+}

@@ -123,6 +123,26 @@ class CopilotController extends ChangeNotifier {
 
 /// Questions worth asking on each page.
 const _suggestions = {
+  'satellites': [
+    'Which satellites can the truck see right now?',
+    'What happens if cellular fails?',
+    'Compare how the fleet stays connected.',
+  ],
+  'network': ['Compare how the fleet stays connected.', 'Which truck needs attention first?'],
+  'connectivity': [
+    'How accurate is the outage prediction?',
+    'Compare how the fleet stays connected.',
+  ],
+  'demo': [
+    'Why did the truck switch links?',
+    'What would happen with cellular only?',
+    'Chart the signal and the waiting messages.',
+  ],
+  'lab': [
+    'Explain what happened in this run.',
+    'What if the satellite link fails now?',
+    'Chart the signal and the waiting messages.',
+  ],
   'diagnostics': [
     'What evidence supports this alert?',
     'Could a sensor be wrong instead of the part?',
@@ -171,6 +191,12 @@ const _toolNames = {
   'search_complaints': 'NHTSA complaints',
   'get_forecast': 'Open-Meteo forecast',
   'model_performance': 'test results',
+  'get_satellites': 'satellite orbits',
+  'get_connection': 'connection state',
+  'what_if_link_fails': 'link failure simulation',
+  'compare_fleet_connections': 'fleet comparison',
+  'rank_fleet_health': 'fleet health',
+  'chart_connection': 'connection history',
 };
 
 class CopilotPanel extends StatefulWidget {

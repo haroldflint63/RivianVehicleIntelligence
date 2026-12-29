@@ -85,6 +85,14 @@ def pack_resistance(spec: VehicleSpec, pack_temp_c: float) -> float:
     return spec.pack_resistance_ohm * (1.0 + 0.015 * max(0.0, 25.0 - pack_temp_c))
 
 
+PACK_J_PER_K = 700_000.0
+
+
+def pack_heat(current: float, resistance: float, pack_temp_c: float) -> float:
+    """Heat into the pack in watts: resistance, plus the heater when it is cold."""
+    return current * current * resistance + 900.0 * (pack_temp_c < 15.0)
+
+
 def pack_current(ocv: float, resistance: float, power: float) -> float:
     """Solve P = (OCV - I*R) * I for the physically meaningful current."""
     disc = max(0.0, ocv * ocv - 4.0 * resistance * power)

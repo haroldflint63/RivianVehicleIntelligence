@@ -18,17 +18,18 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: backend/pyproject.toml
-      - run: pip install -e ".[dev]"
+      - run: pip install -e ".[dev,otel]"
       - run: ruff check . && ruff format --check .
       - run: mypy
-      # Includes a detection-quality gate: see tests/test_benchmark.py
-      - run: pytest -q --cov=vehicle_intel --cov-fail-under=85
+      # Includes quality gates for fault detection and outage prediction, a real MQTT broker that
+      # is stopped and restarted, and orbits checked against Skyfield.
+      - run: pytest -q --cov=vehicle_intel --cov=workers --cov-fail-under=85
 
   app:
     runs-on: ubuntu-latest
@@ -36,17 +37,23 @@ jobs:
       run:
         working-directory: flutter_app
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: 3.29.2
           cache: true
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      # The globe must agree with the server, and the committed bundle with its source.
+      - run: npm ci && npm test && npm run build && git diff --exit-code ../web/twin
+        working-directory: flutter_app/twin
       - run: flutter pub get
       - run: dart format --set-exit-if-changed lib test
       - run: flutter analyze
       - run: flutter test
       - run: flutter build web --release --no-web-resources-cdn
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: web
           path: flutter_app/build/web
@@ -56,15 +63,15 @@ jobs:
     needs: app
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v6
         with:
           name: web
           path: flutter_app/build/web
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
       - run: pip install -r requirements.txt uvicorn
@@ -73,3 +80,24 @@ jobs:
       - run: curl --retry 20 --retry-connrefused --retry-delay 1 -sf http://localhost:8000/api/health
       - run: npm ci && npm test
         working-directory: e2e
+
+  # The same stack as `docker compose up`, with its broker stopped half way through.
+  distributed:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker compose up -d --build --wait --wait-timeout 180
+      - run: python3 backend/scripts/compose_check.py
+      - name: Load test against Mosquitto
+        run: |
+          docker compose stop vehicles ingest
+          mkdir -m 777 report
+          docker compose run --rm --no-deps -v "$PWD/report:/report" \
+            -e MQTT_HOST=broker -e LOAD_MACHINE="GitHub Actions ubuntu-latest" ingest \
+            python scripts/fleet_load.py --broker "Mosquitto 2.0" --out /report/load_report.json
+      - if: failure()
+        run: docker compose logs --tail 60
+      - uses: actions/upload-artifact@v5
+        with:
+          name: load-report
+          path: report/load_report.json

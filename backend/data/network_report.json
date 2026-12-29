@@ -1,0 +1,68 @@
+{
+ "drives": 280,
+ "missions": 7,
+ "seeds": [
+  500,
+  539
+ ],
+ "policies": [
+  {
+   "id": "cellular",
+   "name": "Cellular only",
+   "offline_s": 275.0321,
+   "outages": 1.3857,
+   "switches": 0.4357,
+   "switches_without_a_gap": 0.375,
+   "average_watts": 1.7668,
+   "critical_longest_wait_s": 86.2949,
+   "delivered_share": 1.0,
+   "dropped": 0,
+   "drives_never_offline": 0,
+   "median_recovery_s": 9.0
+  },
+  {
+   "id": "reactive",
+   "name": "Switch after the link dies",
+   "offline_s": 90.8,
+   "outages": 1.6714,
+   "switches": 0.8429,
+   "switches_without_a_gap": 0,
+   "average_watts": 44.3211,
+   "critical_longest_wait_s": 37.7628,
+   "delivered_share": 0.9999,
+   "dropped": 0,
+   "drives_never_offline": 0,
+   "median_recovery_s": 2.0
+  },
+  {
+   "id": "scored",
+   "name": "Score every link",
+   "offline_s": 81.8321,
+   "outages": 1.2357,
+   "switches": 1.7071,
+   "switches_without_a_gap": 1.3,
+   "average_watts": 37.9539,
+   "critical_longest_wait_s": 37.77,
+   "delivered_share": 1.0,
+   "dropped": 0,
+   "drives_never_offline": 51,
+   "median_recovery_s": 2
+  },
+  {
+   "id": "predictive",
+   "name": "Score and predict",
+   "offline_s": 81.1,
+   "outages": 1.3214,
+   "switches": 1.4393,
+   "switches_without_a_gap": 1.0893,
+   "average_watts": 43.4782,
+   "critical_longest_wait_s": 35.5521,
+   "delivered_share": 1.0,
+   "dropped": 0,
+   "drives_never_offline": 73,
+   "median_recovery_s": 2
+  }
+ ],
+ "prediction_helped": 83,
+ "prediction_hurt": 48
+}

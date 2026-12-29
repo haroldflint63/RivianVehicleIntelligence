@@ -23,10 +23,11 @@ if env.exists():
 from vehicle_intel.app import app  # noqa: E402
 
 web = BACKEND.parent / "flutter_app" / "build" / "web"
-if web.exists():
+if (web / "index.html").exists():
     app.mount("/", StaticFiles(directory=web, html=True))
 else:
     print("No web build found, serving the API only. Run: flutter build web")
 
 if __name__ == "__main__":
-    uvicorn.run(app, host="127.0.0.1", port=int(os.environ.get("PORT", "8000")))
+    host = os.environ.get("HOST", "127.0.0.1")
+    uvicorn.run(app, host=host, port=int(os.environ.get("PORT", "8000")))

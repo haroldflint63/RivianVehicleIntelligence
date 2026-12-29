@@ -4,6 +4,10 @@ backend/__pycache__/
 backend/*.pyc
 backend/.env
 backend/alerts.db
+.env
+*.db
+*.db-shm
+*.db-wal
 backend/server.log
 backend/tests/__pycache__/
 **/__pycache__/

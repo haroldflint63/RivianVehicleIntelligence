@@ -3,6 +3,8 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'mission.dart';
+
 typedef Json = Map<String, dynamic>;
 
 /// A failure with a message that is safe and useful to show.
@@ -267,11 +269,17 @@ class TripOption {
       coldestF = j['coldest_f'] as int,
       warmestF = j['warmest_f'] as int,
       climbFt = j['climb_ft'] as int,
+      why = j['why'] as String? ?? '',
+      signal = TripSignal(j['connectivity'] as Json? ?? const {}),
       cost = _d(j['charge_cost_usd']),
       drivers = {for (final e in (j['energy_drivers_kwh'] as Json).entries) e.key: _d(e.value)},
       stops = _rows(j['stops'], ChargeStop.new),
       profile = _rows(j['profile'], ProfilePoint.new);
   final String id, name, note;
+
+  /// How this option was chosen.
+  final String why;
+  final TripSignal signal;
   final bool feasible;
   final double cost, miles, kwh, arrive, arriveLow, arriveHigh, reserve, confidence;
   final int driveMinutes, chargeMinutes, whPerMile, coldestF, warmestF, climbFt;
@@ -281,15 +289,54 @@ class TripOption {
   int get totalMinutes => driveMinutes + chargeMinutes;
 }
 
+/// Where one route can be expected to lose its connection. Cellular is an estimate.
+class TripSignal {
+  TripSignal(Json j)
+    : cellularScore = ((j['cellular_score'] ?? 0) as num).toDouble(),
+      satelliteShare = ((j['satellite_share'] ?? 0) as num).toDouble(),
+      score = ((j['score'] ?? 0) as num).toDouble(),
+      weakMinutes = j['weak_cellular_minutes'] as int? ?? 0,
+      noSatelliteMinutes = j['no_satellite_minutes'] as int? ?? 0,
+      offlineMinutes = j['offline_minutes'] as int? ?? 0,
+      known = j.isNotEmpty,
+      zones = _rows(j['zones'] ?? const <dynamic>[], SignalZone.new);
+  final double score, cellularScore, satelliteShare;
+  final int weakMinutes, noSatelliteMinutes, offlineMinutes;
+  final bool known;
+  final List<SignalZone> zones;
+}
+
+class SignalZone {
+  SignalZone(Json j)
+    : lat = _d(j['lat']),
+      lon = _d(j['lon']),
+      cellular = _d(j['cellular']),
+      satellites = j['satellites'] as int;
+  final double lat, lon, cellular;
+  final int satellites;
+}
+
 class Trip {
   Trip(Json j)
     : origin = j['origin'] as String,
       destination = j['destination'] as String,
       chargersUpdated = j['charger_data_updated'] as String,
       pricePerKwh = _d(j['price_per_kwh']),
+      conditions = j['conditions'] as Json? ?? const {},
       options = _rows(j['options'], TripOption.new);
   final String origin, destination, chargersUpdated;
   final double pricePerKwh;
+
+  /// Weather alerts and road closures along the way, with where each came from.
+  final Json conditions;
+
+  /// The most serious weather warning on the way, if there is one.
+  String? get severe =>
+      ((conditions['alerts'] as List?) ?? const [])
+          .cast<Json>()
+          .where((a) => a['severity'] == 'Extreme' || a['severity'] == 'Severe')
+          .map((a) => a['event'] as String)
+          .firstOrNull;
 
   /// The fastest plan first.
   final List<TripOption> options;
@@ -457,6 +504,23 @@ class Api {
         )
         as Json,
   );
+
+  Future<Json> elements({bool saved = false}) async =>
+      await _send('satellites/elements', query: saved ? {'saved': 'true'} : null) as Json;
+  Future<Json> outlook(double lat, double lon, int minElevation) async =>
+      await _send(
+            'satellites/outlook',
+            query: {'lat': '$lat', 'lon': '$lon', 'min_elevation': '$minElevation'},
+          )
+          as Json;
+  Future<Json> missions() async => await _send('missions') as Json;
+  Future<Mission> mission(String id, int seed) async =>
+      Mission(await _send('missions/$id/$seed') as Json);
+  Future<Mission> runMission(Json body) async =>
+      Mission(await _send('missions/run', body: body) as Json);
+  Future<Json> fleetNetwork(String event) async =>
+      await _send('fleet/network', query: {'event': event}) as Json;
+  Future<Json> connectivity() async => await _send('connectivity/report') as Json;
   Future<CopilotReply> ask(List<Json> messages, Json vehicle) async =>
       CopilotReply(await _send('copilot', body: {'messages': messages, ...vehicle}) as Json);
 }

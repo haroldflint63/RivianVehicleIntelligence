@@ -32,6 +32,8 @@ for (const [path, text] of [
   ['/analytics', /Temperatures/],
   ['/models', /Faults correctly named/],
   ['/settings', /Where the data comes from/],
+  ['/network', /Every truck, minute by minute/],
+  ['/connectivity', /Predicting a lost connection/],
 ]) {
   test(`${path} loads without errors`, async () => {
     const { page, problems } = await open(path);
@@ -54,6 +56,48 @@ test('the 3D truck draws, and the phone layout has it too', async () => {
     assert.deepEqual(problems, []);
     await page.close();
   }
+});
+
+/** True once a drawing made outside Flutter is on the page. */
+const drawn = (page) => page.waitForFunction(() => {
+  const find = (root) => [...root.querySelectorAll('*')].some((n) =>
+    (n.tagName === 'CANVAS' && n.getAttribute('role') === 'img' && n.width > 100)
+    || (n.shadowRoot && find(n.shadowRoot)));
+  return find(document);
+}, null, { timeout: 20_000 });
+
+test('the globe draws, in 3D on a desktop and flat on a phone', async () => {
+  for (const viewport of [{ width: 1400, height: 1400 }, { width: 390, height: 1400 }]) {
+    const { page, problems } = await open('/satellites', viewport);
+    await sees(page, /In view is not the same as in service/);
+    await drawn(page);
+    await sees(page, /in view above 25/);
+    assert.deepEqual(problems, []);
+    await page.close();
+  }
+});
+
+test('the engineering demo runs from the overview to its report', async () => {
+  const { page, problems } = await open('/overview', { width: 1400, height: 1400 });
+  await sees(page, /Vehicle health/);
+  await page.getByRole('button', { name: 'Run Engineering Demo' }).first().click();
+  await sees(page, /Amazon Leo satellites identified/);
+  await drawn(page);
+  const skip = page.getByRole('button', { name: 'Skip to the next step' });
+  for (let i = 0; i < 11; i++) if (await skip.isEnabled()) await skip.click();
+  await sees(page, /Same drive, four ways to choose a link/);
+  await sees(page, /722 of 722 messages arrived/);
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
+test('breaking the network in the lab changes the run', async () => {
+  const { page, problems } = await open('/lab', { width: 1400, height: 1400 });
+  await sees(page, /Break something now/);
+  await page.getByRole('button', { name: 'Message broker disconnected' }).click();
+  await sees(page, /Message broker disconnected, 0:02 for 60 s/);
+  assert.deepEqual(problems, []);
+  await page.close();
 });
 
 test('the PDF report and CSV export download', async () => {

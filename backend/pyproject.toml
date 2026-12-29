@@ -1,15 +1,20 @@
 [project]
 name = "vehicle-intel"
-version = "5.0.0"
+version = "6.0.0"
 requires-python = ">=3.12"
-dependencies = ["fastapi>=0.115", "httpx>=0.27", "websockets>=13", "fpdf2>=2.8"]
+dependencies = ["fastapi>=0.115", "httpx>=0.27", "websockets>=13", "fpdf2>=2.8", "sgp4>=2.23"]
 
 [project.optional-dependencies]
+mqtt = ["paho-mqtt>=2.1"]
+otel = ["opentelemetry-sdk>=1.27", "opentelemetry-exporter-otlp-proto-http>=1.27",
+        "opentelemetry-instrumentation-fastapi>=0.48b0",
+        "opentelemetry-instrumentation-httpx>=0.48b0"]
 ml = ["numpy", "scikit-learn>=1.5", "xgboost>=2.1"]
-dev = ["pytest>=8", "pytest-cov>=5", "pypdf>=5", "ruff>=0.8", "mypy>=1.13", "uvicorn>=0.32"]
+dev = ["pytest>=8", "pytest-cov>=5", "pypdf>=5", "ruff>=0.8", "mypy>=1.13", "uvicorn>=0.32",
+       "skyfield>=1.49", "paho-mqtt>=2.1", "amqtt>=0.11"]
 
 [tool.setuptools]
-packages = ["vehicle_intel"]
+packages = ["vehicle_intel", "workers"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -21,4 +26,9 @@ select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
 
 [tool.mypy]
 strict = true
-files = ["vehicle_intel", "scripts/benchmark.py"]
+files = ["vehicle_intel", "workers", "scripts/benchmark.py", "scripts/network_benchmark.py",
+         "scripts/compose_check.py"]
+
+[[tool.mypy.overrides]]
+module = ["sgp4.*"]
+ignore_missing_imports = true

@@ -1,0 +1,71 @@
+# The whole platform on one computer, without any account or key:
+#   docker compose up --build
+# App and API: http://localhost:8000   Ingest health: http://localhost:8081
+# Break it:    docker compose stop broker, wait, docker compose start broker
+# Traces:      OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318 docker compose --profile tracing up
+x-app: &app
+  build: .
+  image: vehicle-intelligence
+  init: true
+  restart: unless-stopped
+
+services:
+  broker:
+    image: eclipse-mosquitto:2.0
+    volumes:
+      - ./deploy/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - broker-data:/mosquitto/data
+    ports: ["127.0.0.1:1883:1883"]
+    healthcheck:
+      test: ["CMD-SHELL", "mosquitto_pub -t health -m ok"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+    restart: unless-stopped
+
+  api:
+    <<: *app
+    environment:
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+    volumes:
+      # Built with: cd flutter_app && flutter build web --release --no-web-resources-cdn
+      - ./flutter_app/build/web:/srv/flutter_app/build/web:ro
+    ports: ["127.0.0.1:8000:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8000/api/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  ingest:
+    <<: *app
+    command: ["python", "-m", "workers.ingest"]
+    environment:
+      MQTT_HOST: ${MQTT_HOST:-broker}
+    volumes: ["telemetry:/data"]
+    ports: ["127.0.0.1:8081:8081"]
+    depends_on:
+      broker: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8081')"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  vehicles:
+    <<: *app
+    command: ["python", "-m", "workers.vehicle", "--vehicles", "${VEHICLES:-3}"]
+    environment:
+      MQTT_HOST: ${MQTT_HOST:-broker}
+    depends_on:
+      ingest: { condition: service_healthy }
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.62.0
+    profiles: [tracing]
+    ports: ["127.0.0.1:16686:16686"]
+
+volumes:
+  broker-data:
+  telemetry:

@@ -1,9 +1,17 @@
 {
   "name": "vehicle-twin",
   "private": true,
-  "description": "Source of the 3D truck. `npm install && npm run build` writes web/twin/twin.js.",
+  "description": "Source of the 3D truck and globe. `npm install && npm run build` writes web/twin/.",
   "scripts": {
-    "build": "esbuild twin.js --bundle --minify --format=esm --outfile=../web/twin/twin.js"
+    "build": "rm -f ../web/twin/*.js && esbuild twin.js globe.js --bundle --splitting --minify --format=esm --outdir=../web/twin --chunk-names=shared-[hash] && cat node_modules/three/LICENSE node_modules/satellite.js/LICENSE.md node_modules/topojson-client/LICENSE node_modules/world-atlas/LICENSE > ../web/twin/LICENSES.txt",
+    "test": "node --test"
   },
-  "devDependencies": { "esbuild": "^0.25.0", "three": "0.188.0" }
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "satellite.js": "^6.0.2",
+    "three": "0.188.0",
+    "topojson-client": "^3.1.0",
+    "world-atlas": "^2.0.2"
+  },
+  "type": "module"
 }

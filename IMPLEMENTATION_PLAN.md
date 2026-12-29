@@ -1,8 +1,26 @@
 # Implementation plan
 
-Status of the platform upgrade. The starting point was a live fleet, one replayed drive, a trip planner, a recall list and a copilot.
+## Version 6: connected vehicles
 
-## Done
+**Starting point (audit of 5.0).** A seeded simulator, physics detectors, forecasts, a live WebSocket fleet, trips and a checked copilot. There was no model of the network, no message delivery and nothing long-running. One CI test failed at random, because the server could end a session before the client's message arrived. The plan was to keep all of it and add the network as another pure function of a seed.
+
+| Phase | Status | What was built |
+|---|---|---|
+| 1. Satellite engine | Done | SGP4 positions, passes, gaps, freshness, fallback. Checked against Skyfield |
+| 2. 3D dashboard | Done | Globe with orbits, passes, time control, filters. Flat map on phones |
+| 3. Hybrid connectivity | Done | Four links, dead zones, faults, a weighted link manager compared with three simpler ones |
+| 4. MQTT and AWS IoT | Done locally | Trucks, ingest worker, shadows, replay. AWS itself not tried |
+| 5. Outage prediction | Done | Four methods, calibration, an unseen road. Gains are modest |
+| 6. Trips | Done | Six options, connection estimate, weather alerts, closures. No TomTom |
+| 7. Copilot | Done | Six tools for satellites, links, what-if, fleet ranking and charts |
+| 8. Interface | Done | Grouped menu, satellite color, 3D truck higher on phones |
+| 9. Simulation Lab | Done | Twelve faults at any second, seven missions, replay by number |
+| 10. Metrics | Done | Browser timing, MQTT load test, simulated results kept apart |
+| 11. Testing | Done | See [testing](docs/testing.md) |
+| 12. Deployment | Done | Vercel unchanged. Docker Compose for the MQTT side |
+| 13. Recruiter demo | Done | One button, twelve steps, about a minute |
+
+## Version 5: the platform
 
 | Phase | What was built |
 |---|---|
@@ -30,7 +48,7 @@ Status of the platform upgrade. The starting point was a live fleet, one replaye
 | TomTom traffic and charger availability | Needs a key and has a quota | A free TomTom key |
 | Word-by-word AI answers | Numbers are checked before anything is shown | Checking sentence by sentence |
 | Remaining useful life | No simulated part wears out over months | Real service history |
-| Docker | Not installed on the development machine, so it couldn't be tested | |
+| AWS IoT Core, for real | Needs an account and can cost money | An AWS account and a certificate per vehicle |
 
 ## Worth doing next
 

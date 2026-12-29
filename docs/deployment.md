@@ -16,6 +16,16 @@ vercel deploy --prod
 
 Training libraries (XGBoost, scikit-learn) are never deployed. The trained models are `backend/data/models.json`.
 
+## The MQTT side
+
+A serverless function can't hold a broker connection, so the trucks and the ingest worker never run on Vercel. `docker compose up --build` starts them with Mosquitto on one computer. All ports are bound to `127.0.0.1`.
+
+To use **AWS IoT Core** instead, create a thing, certificate and policy for each vehicle yourself, then set `MQTT_HOST`, `MQTT_PORT=8883`, `MQTT_CA`, `MQTT_CERT`, `MQTT_KEY` and `SHADOW_SERVICE=aws`. Nothing in this repository creates cloud resources, and AWS may charge for yours. This path is written from the AWS documentation and has not been run against AWS.
+
+**Traces** are off by default. `OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318 docker compose --profile tracing up` sends them to Jaeger on port 16686.
+
+All settings are in [`.env.example`](../.env.example).
+
 ## After a deploy
 
 1. `GET /api/health` shows the new version.
@@ -23,6 +33,7 @@ Training libraries (XGBoost, scikit-learn) are never deployed. The trained model
 3. Live fleet shows "Live". Break a part and wait for the alert.
 4. Ask the copilot for a trip and a chart.
 5. Download a PDF report.
+6. Run the engineering demo to its report. Satellite Intelligence shows "CelesTrak orbits".
 
 To run the browser tests against the site: `cd e2e && BASE_URL=https://rivian-vehicle-intelligence.vercel.app npm test`.
 
@@ -33,6 +44,9 @@ To roll back, promote the previous deployment in the Vercel dashboard. Nothing i
 | File | Command |
 |---|---|
 | `backend/data/models.json`, `model_report.json` | `python ml/train.py` |
-| `flutter_app/web/twin/twin.js` | `cd flutter_app/twin && npm install && npm run build` |
+| `backend/data/outage_model.json`, `outage_report.json` | `python ml/train_outage.py` |
+| `backend/data/network_report.json`, `fleet_network.json` | `python scripts/network_benchmark.py`, `python scripts/fleet_runs.py` |
+| `backend/data/load_report.json` | Download `load-report` from a CI run |
+| `flutter_app/web/twin/` | `cd flutter_app/twin && npm ci && npm run build` |
 | `flutter_app/test/fixtures` | `python scripts/app_fixtures.py` |
 | The charger list | `python scripts/refresh_chargers.py` |
