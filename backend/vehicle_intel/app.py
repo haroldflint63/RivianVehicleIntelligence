@@ -18,6 +18,7 @@ from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request, Respo
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StringConstraints
 
+from . import tracing
 from .connected_api import MissionIn, router, to_mission
 from .connected_tools import Connection
 from .copilot import Copilot
@@ -112,6 +113,7 @@ app = FastAPI(
     "recalls and a grounded copilot. Independent project, not affiliated with Rivian.",
 )
 app.include_router(router)
+tracing.enable(app)
 app.state.limiter = RateLimiter()
 app.state.live_count = 0
 

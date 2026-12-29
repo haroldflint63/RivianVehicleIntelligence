@@ -85,6 +85,16 @@ const linked = (sky, state, found, v) => state.serving === undefined
   ? (v ? found.slice(0, 1) : found)
   : found.filter((f) => sky.sats[f.i].name === state.serving);
 
+/** setFromPoints never makes a buffer larger, so a line that grows needs a new one. */
+function setPoints(line, points) {
+  if ((line.geometry.attributes.position?.count ?? 0) < points.length) {
+    line.geometry.dispose();
+    line.geometry = new THREE.BufferGeometry();
+  }
+  line.geometry.setFromPoints(points);
+  line.geometry.setDrawRange(0, points.length);
+}
+
 class Globe {
   constructor(host) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'low-power' });
@@ -205,7 +215,7 @@ class Globe {
       // The main vehicle shows every satellite it can see; the others only their best.
       for (const f of linked(sky, state, found, v)) links.push(from, place(sky.places[f.i]));
     });
-    this.lines.geometry.setFromPoints(links);
+    setPoints(this.lines, links);
     this.lines.visible = links.length > 0;
 
     const rings = [];
@@ -223,10 +233,10 @@ class Globe {
         }
       }
     }
-    this.rings.geometry.setFromPoints(rings);
+    setPoints(this.rings, rings);
     this.rings.visible = rings.length > 0;
 
-    const ring = (line, lat, lon, altitude) => line.geometry.setFromPoints(
+    const ring = (line, lat, lon, altitude) => setPoints(line,
       circle(lat, lon, reach(altitude, state.minElevation)).map((c) => onGround(c[0], c[1], 1.004)));
     this.area.visible = sky.vehicles.length > 0;
     if (this.area.visible) ring(this.area, sky.vehicles[0].lat, sky.vehicles[0].lon, 630);
@@ -476,7 +486,7 @@ export function create(host, options, onSelect, onReport) {
     frame = requestAnimationFrame(step);
     const dt = Math.min(0.1, (now - last) / 1000 || 0);
     last = now;
-    if (!visible || document.hidden) return;
+    if (!visible || document.hidden || !view.size) return;
     if (state.playing) clock += dt * 1000 * state.speed;
     const moving = view.settle(state.still ? 1 : dt);
     // At normal speed satellites move less than a pixel per frame, so ten frames a second is

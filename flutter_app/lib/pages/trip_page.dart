@@ -277,6 +277,22 @@ class _Result extends StatelessWidget {
                         'with more charge, or choose a closer stop.',
                 style: text.bodyLarge,
               ),
+              if (trip.severe case final String event when t.feasible) ...[
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Icon(Icons.warning_amber_rounded, color: p.critical, size: 20),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'The battery can do it, but there is a ${event.toLowerCase()} on this route. '
+                        'Read the alerts before you leave.',
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
               if (t.why.isNotEmpty) ...[
                 const SizedBox(height: 8),
                 Text(
@@ -560,7 +576,7 @@ class _Signal extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            'Top: cellular, weak for about ${s.weakMinutes} min. Bottom: a satellite above 25° for '
+            'Top: cellular, ${s.weakMinutes == 0 ? 'never weak for long' : 'weak for about ${s.weakMinutes} min'}. Bottom: a satellite above 25° for '
             '${_pct(s.satelliteShare)} of the drive.',
             style: text.bodySmall!.copyWith(color: p.inkSoft),
           ),

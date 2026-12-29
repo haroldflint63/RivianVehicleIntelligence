@@ -1,0 +1,9 @@
+**
+!backend/pyproject.toml
+!backend/vehicle_intel
+!backend/workers
+!backend/data
+!backend/scripts
+**/__pycache__
+**/.env
+**/*.db

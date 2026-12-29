@@ -71,6 +71,12 @@ def thin(points: list[Point], n: int) -> list[int]:
 # --- weather alerts ---------------------------------------------------------------------------
 
 
+def _areas(text: str) -> str:
+    names = list(dict.fromkeys(n.strip() for n in text.split(";") if n.strip()))
+    more = len(names) - 3
+    return ", ".join(names[:3]) + (f" and {more} more" if more > 0 else "")
+
+
 def read_alerts(payload: Any) -> list[dict[str, Any]]:
     out = []
     for f in payload.get("features", []):
@@ -82,7 +88,7 @@ def read_alerts(payload: Any) -> list[dict[str, Any]]:
                     "event": p["event"],
                     "severity": p["severity"],
                     "headline": p.get("headline") or p["event"],
-                    "area": str(p.get("areaDesc", ""))[:160],
+                    "area": _areas(str(p.get("areaDesc") or "")),
                     "ends": p.get("ends") or p.get("expires"),
                 }
             )

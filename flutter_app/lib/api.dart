@@ -330,6 +330,14 @@ class Trip {
   /// Weather alerts and road closures along the way, with where each came from.
   final Json conditions;
 
+  /// The most serious weather warning on the way, if there is one.
+  String? get severe =>
+      ((conditions['alerts'] as List?) ?? const [])
+          .cast<Json>()
+          .where((a) => a['severity'] == 'Extreme' || a['severity'] == 'Severe')
+          .map((a) => a['event'] as String)
+          .firstOrNull;
+
   /// The fastest plan first.
   final List<TripOption> options;
 }
