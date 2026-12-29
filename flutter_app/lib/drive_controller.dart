@@ -20,6 +20,9 @@ class DriveController extends ChangeNotifier {
   bool playing = false;
   int speed = 10;
   int t = 0;
+
+  /// Playback waits while another page is showing.
+  bool onScreen = true;
   Timer? _timer;
   int _request = 0;
 
@@ -88,6 +91,7 @@ class DriveController extends ChangeNotifier {
     // Redraw at most ten times a second whatever the playback speed.
     final step = max(1, speed ~/ 10);
     _timer = Timer.periodic(Duration(milliseconds: 1000 * step ~/ speed), (_) {
+      if (!onScreen) return;
       t = min(t + step, d.length - 1);
       if (t == d.length - 1) pause();
       notifyListeners();

@@ -5,6 +5,7 @@ import httpx
 import pytest
 
 from vehicle_intel.copilot import MODELS, Copilot, unsupported_numbers
+from vehicle_intel.drive import run_drive
 from vehicle_intel.providers import Providers
 from vehicle_intel.simulator import SCENARIOS
 
@@ -49,7 +50,7 @@ def ask(replies, question="How is the truck?", key="test", t=700):
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             bot = Copilot(client, Providers(client), key)
             return await bot.ask(
-                [{"role": "user", "content": question}], "cooling_failure", SEED, t
+                [{"role": "user", "content": question}], run_drive("cooling_failure", SEED), t
             )
 
     return asyncio.run(go()), sent

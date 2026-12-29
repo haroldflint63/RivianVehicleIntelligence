@@ -6,13 +6,16 @@ import 'package:flutter/services.dart';
 import 'api.dart';
 import 'copilot_panel.dart';
 import 'drive_controller.dart';
+import 'live_controller.dart';
 import 'pages/accuracy_page.dart';
 import 'pages/drive_page.dart';
+import 'pages/live_page.dart';
 import 'pages/recalls_page.dart';
 import 'pages/trip_page.dart';
 import 'theme.dart';
 
 const _pages = [
+  ('live', 'Live', Icons.podcasts_outlined),
   ('drive', 'Drive', Icons.speed_outlined),
   ('trip', 'Trip', Icons.route_outlined),
   ('accuracy', 'Accuracy', Icons.fact_check_outlined),
@@ -20,9 +23,18 @@ const _pages = [
 ];
 
 class Shell extends StatefulWidget {
-  const Shell({super.key, required this.api, required this.onToggleTheme, this.initialPath = '/'});
+  const Shell({
+    super.key,
+    required this.api,
+    required this.onToggleTheme,
+    this.initialPath = '/',
+    this.live,
+  });
   final Api api;
   final String initialPath;
+
+  /// Replaced in tests.
+  final LiveController? live;
   final VoidCallback onToggleTheme;
 
   @override
@@ -30,8 +42,11 @@ class Shell extends StatefulWidget {
 }
 
 class _ShellState extends State<Shell> {
+  late final LiveController _live = widget.live ?? LiveController();
+  late final AppLifecycleListener _lifecycle;
+  bool _shown = true;
   late final DriveController _drive = DriveController(widget.api);
-  late final CopilotController _copilot = CopilotController(widget.api, _drive);
+  late final CopilotController _copilot = CopilotController(widget.api, _context);
   late int _index;
   late final Set<int> _opened;
 
@@ -42,13 +57,59 @@ class _ShellState extends State<Shell> {
     _index = _pages.indexWhere((p) => p.$1 == path);
     if (_index < 0) _index = 0;
     _opened = {_index};
+    _drive.onScreen = _index == 1;
     unawaited(_drive.start());
+    _lifecycle = AppLifecycleListener(
+      onStateChange: (state) {
+        _shown = state == AppLifecycleState.resumed || state == AppLifecycleState.inactive;
+        _live.setVisible(_shown && _index == 0);
+      },
+    );
+    _live
+      ..addListener(_checkAlerts)
+      ..setVisible(_index == 0);
+    _drive.addListener(_checkAlerts);
+  }
+
+  /// What the copilot should talk about: the selected live truck, or the drive being replayed.
+  CopilotContext? _context() {
+    final truck = _live.truck;
+    if (_index == 0 && truck != null) {
+      final asked = _live.t;
+      return CopilotContext(truck.name, asked, {
+        'truck': truck.index,
+        't': asked - 1,
+        'injections': _live.injections,
+      }, () => truck.events.where((e) => e.severity != 'info' && e.t > asked).firstOrNull);
+    }
+    final d = _drive.drive;
+    if (d == null) return null;
+    final asked = _drive.t;
+    return CopilotContext(
+      '${d.name} drive',
+      asked,
+      {'scenario': d.scenario, 'seed': d.seed, 't': asked},
+      () =>
+          identical(d, _drive.drive)
+              ? _drive.events.where((e) => e.severity != 'info' && e.t > asked).firstOrNull
+              : null,
+    );
+  }
+
+  int _raised = 0;
+  void _checkAlerts() {
+    final n = _drive.events.length + _live.trucks.fold<int>(0, (sum, x) => sum + x.events.length);
+    if (n == _raised) return;
+    _raised = n;
+    _copilot.refresh();
   }
 
   @override
   void dispose() {
     _copilot.dispose();
     _drive.dispose();
+    _lifecycle.dispose();
+    _live.dispose();
     super.dispose();
   }
 
@@ -57,6 +118,8 @@ class _ShellState extends State<Shell> {
       _index = i;
       _opened.add(i);
     });
+    _live.setVisible(_shown && i == 0);
+    _drive.onScreen = i == 1;
     unawaited(SystemNavigator.routeInformationUpdated(uri: Uri(path: '/${_pages[i].$1}')));
   }
 
@@ -90,12 +153,13 @@ class _ShellState extends State<Shell> {
       children: [
         for (final (i, page)
             in [
+              LivePage(_live),
               DrivePage(_drive),
               TripPage(widget.api),
               AccuracyPage(widget.api),
               RecallsPage(widget.api),
             ].indexed)
-          _opened.contains(i) ? page : const SizedBox(),
+          _opened.contains(i) ? _PageScroll(child: page) : const SizedBox(),
       ],
     );
     final theme = IconButton(
@@ -233,4 +297,27 @@ class _RailItem extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Gives each page its own scroll position, since all pages stay alive.
+class _PageScroll extends StatefulWidget {
+  const _PageScroll({required this.child});
+  final Widget child;
+
+  @override
+  State<_PageScroll> createState() => _PageScrollState();
+}
+
+class _PageScrollState extends State<_PageScroll> {
+  final _controller = ScrollController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      PrimaryScrollController(controller: _controller, child: widget.child);
 }

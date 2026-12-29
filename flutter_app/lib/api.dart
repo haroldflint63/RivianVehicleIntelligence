@@ -269,12 +269,6 @@ class Api {
         )
         as Json,
   );
-  Future<CopilotReply> ask(List<Json> messages, String scenario, int seed, int t) async =>
-      CopilotReply(
-        await _send(
-              'copilot',
-              body: {'messages': messages, 'scenario': scenario, 'seed': seed, 't': t},
-            )
-            as Json,
-      );
+  Future<CopilotReply> ask(List<Json> messages, Json vehicle) async =>
+      CopilotReply(await _send('copilot', body: {'messages': messages, ...vehicle}) as Json);
 }
