@@ -82,7 +82,7 @@ The copilot's AI is optional: copy `.env.example` to `.env` and add a free [Groq
 ```bash
 pytest                          # engine tests and the detection gate
 python scripts/benchmark.py     # reproduce the table above, takes seconds
-python evals/copilot_eval.py    # 10 live copilot questions, needs a key
+python evals/copilot_eval.py    # 15 live copilot questions, needs a key
 cd ../flutter_app && flutter test
 ```
 
@@ -90,6 +90,7 @@ cd ../flutter_app && flutter test
 
 - The motor, battery and drag values are estimates tuned so that 60 mph matches the published 314-mile range.
 - Trips ignore traffic, charger outages and towing. Weather is current, not forecast for arrival time.
+- The copilot check covers numbers, not wording. To limit invented problems, the server sends the real alert list with every question and adds any active fault the answer leaves out.
 - The rate limit is per server instance, so it slows abuse but isn't a hard cap.
 - OSRM and Open-Meteo are free public services with no uptime promise. When one is down, the app says which.
 

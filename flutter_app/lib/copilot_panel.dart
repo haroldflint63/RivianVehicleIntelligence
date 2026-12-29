@@ -247,7 +247,11 @@ class _Turn extends StatelessWidget {
         p.warning,
         'Some numbers here could not be matched to a source.',
       ),
-      _ when sources.isEmpty => (Icons.info_outline, p.inkSoft, 'No data was looked up.'),
+      _ when sources.isEmpty => (
+        Icons.info_outline,
+        p.inkSoft,
+        'Only the active alert list was used.',
+      ),
       _ => (Icons.check, p.good, 'Numbers match: $sources'),
     };
     return Padding(
