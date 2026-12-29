@@ -3,8 +3,8 @@
   "short_name": "Vehicle Intel",
   "start_url": ".",
   "display": "standalone",
-  "background_color": "#131514",
-  "theme_color": "#131514",
+  "background_color": "#101418",
+  "theme_color": "#101418",
   "description": "EV fault detection, trip planning and a checked copilot.",
   "prefer_related_applications": false,
   "icons": [

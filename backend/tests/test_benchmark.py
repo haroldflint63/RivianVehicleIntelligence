@@ -5,9 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-from benchmark import run_one, summarise
-
-from vehicle_intel.simulator import SCENARIOS
+from benchmark import SCENARIOS, run_one, summarise
 
 SEEDS = 25
 

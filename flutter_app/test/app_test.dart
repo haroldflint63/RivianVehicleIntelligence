@@ -10,44 +10,15 @@ import 'package:vehicle_intelligence/api.dart';
 import 'package:vehicle_intelligence/drive_controller.dart';
 import 'package:vehicle_intelligence/live_controller.dart';
 import 'package:vehicle_intelligence/main.dart';
+import 'package:vehicle_intelligence/shell.dart';
 
 import 'fake_socket.dart';
 
-const _n = 720;
-List<double> _flat(double v) => List.filled(_n, v);
+/// Real answers from the API, written by backend/scripts/app_fixtures.py.
+Object _fixture(String name) =>
+    jsonDecode(File('test/fixtures/$name.json').readAsStringSync()) as Object;
 
-final _drive = {
-  'scenario': 'cooling_failure',
-  'name': 'Motor cooling failure',
-  'summary': '',
-  'seed': 51,
-  'truth': {'fault': 'motor_cooling', 'onset_s': 246},
-  'series': {
-    'speed_mph': _flat(60),
-    'power_kw': _flat(25),
-    'soc': _flat(0.7),
-    'range_mi': _flat(210),
-    'motor_f': _flat(180),
-    'motor_expected_f': _flat(150),
-    'pack_f': _flat(75),
-    'outside_f': _flat(68),
-    'voltage': _flat(380),
-    'grade_pct': _flat(0),
-    'tires': [_flat(48), _flat(48), _flat(47), _flat(48)],
-  },
-  'events': [
-    {
-      't': 438,
-      'code': 'THERM-01',
-      'severity': 'critical',
-      'title': 'Motor cooling is failing',
-      'detail': 'Hotter than expected.',
-      'action': 'Ease off.',
-      'fault': 'motor_cooling',
-      'evidence': <String, Object>{},
-    },
-  ],
-};
+final _drive = _fixture('drive');
 
 http.Response _json(Object body, [int status = 200]) =>
     http.Response(jsonEncode(body), status, headers: {'content-type': 'application/json'});
@@ -64,7 +35,14 @@ Api _api({Map<String, http.Response Function(http.Request)> routes = const {}}) 
         {'id': 'cooling_failure', 'name': 'Motor cooling failure', 'summary': '', 'demo_seed': 51},
       ]);
     }
+    if (r.url.path.endsWith('/explain')) return _json(_fixture('explain'));
     if (r.url.path.contains('/drives/')) return _json(_drive);
+    if (r.url.path.endsWith('/chart')) return _json(_fixture('chart'));
+    if (r.url.path.endsWith('/models')) return _json(_fixture('models'));
+    if (r.url.path.endsWith('/benchmark')) return _json(_fixture('benchmark'));
+    if (r.url.path.endsWith('/telemetry')) {
+      return _json({...(_drive as Json), 'scenario': 'upload', 'name': 'Uploaded drive'});
+    }
     return _json({'detail': 'Not in this test.'}, 500);
   }),
 );
@@ -114,7 +92,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
     }
     expect(find.text('Motor cooling is failing'), findsWidgets);
-    expect(find.text('Ease off.'), findsOneWidget);
+    expect(find.textContaining('coolant'), findsWidgets);
     await _close(tester);
   });
 
@@ -181,9 +159,8 @@ void main() {
   });
 
   testWidgets('recalls page reports an empty year plainly', (tester) async {
-    await _open(tester, _api(routes: {'/recalls': (_) => _json(<Object>[])}));
-    await tester.tap(find.text('Recalls'));
-    await tester.pump();
+    // The address used before this page was renamed.
+    await _open(tester, _api(routes: {'/recalls': (_) => _json(<Object>[])}), page: '/recalls');
     await tester.pump();
     await tester.pump();
     expect(find.textContaining('no recalls for the 2022 R1T'), findsOneWidget);
@@ -201,7 +178,7 @@ void main() {
         },
       },
     );
-    await _open(tester, api, page: '/', server: server);
+    await _open(tester, api, page: '/live', server: server);
     server.last
       ..send(hello())
       ..send(frame(245));
@@ -247,7 +224,7 @@ void main() {
 
   testWidgets('live page fits a small phone', (tester) async {
     final server = FakeServer();
-    await _open(tester, _api(), page: '/', server: server, size: const Size(360, 740));
+    await _open(tester, _api(), page: '/live', server: server, size: const Size(360, 740));
     server.last
       ..send(hello())
       ..send(frame(245, events: [alert(0, 243, 'motor_cooling')]));
@@ -260,16 +237,202 @@ void main() {
 
   testWidgets('leaving the live page closes the stream', (tester) async {
     final server = FakeServer();
-    await _open(tester, _api(), page: '/', server: server);
+    await _open(tester, _api(), page: '/live', server: server);
     server.last.send(hello());
     await tester.pump();
-    await tester.tap(find.text('Accuracy'));
+    await tester.tap(find.text('Model performance'));
     await tester.pump();
     expect(server.last.closed, isTrue);
-    await tester.tap(find.text('Live').first);
+    await tester.tap(find.text('Live fleet').first);
     await tester.pump();
     expect(server.sockets, hasLength(2));
     await _close(tester);
+  });
+
+  for (final (page, title) in const [
+    ('/', 'Overview'),
+    ('/drive', 'Live drive'),
+    ('/diagnostics', 'Vehicle diagnostics'),
+    ('/maintenance', 'Predictive maintenance'),
+    ('/trip', 'Trip planner'),
+    ('/analytics', 'Historical analytics'),
+    ('/models', 'Model performance'),
+    ('/settings', 'Settings'),
+  ]) {
+    testWidgets('$title fits a phone, a tablet and a wide screen', (tester) async {
+      for (final size in const [Size(360, 740), Size(820, 1100), Size(1400, 1000)]) {
+        await _open(tester, _api(), page: page, size: size);
+        await tester.pump(const Duration(milliseconds: 600));
+        expect(tester.takeException(), isNull, reason: '$size');
+        expect(find.text(title), findsWidgets);
+        await _close(tester);
+      }
+    });
+  }
+
+  testWidgets('overview warns before the alarm without calling it a fault', (tester) async {
+    await _open(tester, _api(), page: '/');
+    expect(find.text('No faults detected'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 1));
+    for (var i = 0; i < 55; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.text('Early warning: motor cooling'), findsOneWidget);
+    expect(find.textContaining('No fault is confirmed yet'), findsOneWidget);
+    expect(find.text('Motor cooling is failing'), findsNothing);
+    await _close(tester);
+  });
+
+  testWidgets('maintenance shows the reasons behind a forecast', (tester) async {
+    late Map<String, String> asked;
+    final api = _api(
+      routes: {
+        '/explain': (r) {
+          asked = r.url.queryParameters;
+          return _json(_fixture('explain'));
+        },
+      },
+    );
+    await _open(tester, api, page: '/maintenance');
+    expect(find.text('What drives this forecast'), findsOneWidget);
+    expect(find.text('What else could it be?'), findsOneWidget);
+    await tester.tap(find.text('2 min'));
+    await tester.pump();
+    await tester.pump();
+    expect(asked['horizon'], '120');
+    await tester.tap(find.text('Tires'));
+    await tester.pump();
+    await tester.pump();
+    expect(asked['system'], 'tire');
+    await _close(tester);
+  });
+
+  testWidgets('every chart type is requested with allowed readings only', (tester) async {
+    final sent = <Json>[];
+    final api = _api(
+      routes: {
+        '/chart': (r) {
+          sent.add((jsonDecode(r.body) as Json)['spec'] as Json);
+          return _json(_fixture('chart'));
+        },
+      },
+    );
+    await _open(tester, api, page: '/analytics');
+    for (final kind in ['Two readings', 'Spread', 'Correlation', 'Compare drives']) {
+      await tester.tap(find.text(kind));
+      await tester.pump();
+      await tester.pump();
+    }
+    expect(sent.map((x) => x['kind']), [
+      'line',
+      'scatter',
+      'histogram',
+      'correlation',
+      'compare_drives',
+    ]);
+    expect(sent[1]['signals'], ['speed', 'power']);
+    await _close(tester);
+  });
+
+  testWidgets('a copilot chart is drawn under the answer', (tester) async {
+    final api = _api(
+      routes: {
+        '/copilot':
+            (_) => _json({
+              'text': 'Here it is.',
+              'verified': true,
+              'model': 'm',
+              'tools': ['make_chart'],
+              'chart': _fixture('chart'),
+            }),
+      },
+    );
+    await _open(tester, api, page: '/settings');
+    await tester.tap(find.text('Is anything wrong with the truck?'));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Here it is.'), findsOneWidget);
+    expect(find.text('Save image'), findsOneWidget);
+    expect(find.textContaining('Numbers match: drive history'), findsOneWidget);
+    await _close(tester);
+  });
+
+  testWidgets('complaints are called unverified and compared with the other model', (tester) async {
+    final api = _api(
+      routes: {
+        '/recalls': (_) => _json(<Object>[]),
+        '/complaints':
+            (r) => _json({
+              'total': r.url.queryParameters['model'] == 'R1T' ? 2 : 1,
+              'crashes': 0,
+              'fires': 0,
+              'by_group': [
+                {'name': 'Electrical', 'count': 2},
+              ],
+              'by_month': [
+                {'month': '2023-11', 'count': 1},
+                {'month': '2024-02', 'count': 1},
+              ],
+              'complaints': [
+                for (final id in [1, 2])
+                  {
+                    'id': id,
+                    'filed': '2024-02-01',
+                    'groups': ['Electrical'],
+                    'summary': 'Test report $id',
+                    'crash': false,
+                    'fire': false,
+                  },
+              ],
+            }),
+      },
+    );
+    await _open(tester, api, page: '/reliability');
+    await tester.tap(find.text('Owner complaints'));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('2 complaints for the 2022 R1T'), findsOneWidget);
+    expect(find.textContaining('has 1.'), findsOneWidget);
+    expect(find.textContaining('not proof of a defect'), findsOneWidget);
+    expect(find.textContaining('not verified them'), findsOneWidget);
+    // Quiet months are drawn too.
+    expect(find.byTooltip('December 2023: 0'), findsOneWidget);
+    await _close(tester);
+  });
+
+  testWidgets('the menu collapses to icons and keeps its labels as tooltips', (tester) async {
+    await _open(tester, _api(), page: '/settings');
+    await tester.tap(find.byTooltip('Collapse menu'));
+    await tester.pumpAndSettle();
+    expect(find.text('Trip planner'), findsNothing);
+    await tester.tap(find.byTooltip('Trip planner'));
+    await tester.pump();
+    expect(find.text('Trip planner'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.byTooltip('Expand menu'));
+    await tester.pump(const Duration(seconds: 1));
+    await _close(tester);
+  });
+
+  test('spoken page names open pages, and questions stay questions', () {
+    expect(pageCommand('Open the trip planner'), 'trip');
+    expect(pageCommand('go to diagnostics.'), 'diagnostics');
+    expect(pageCommand('Show me the analytics page'), 'analytics');
+    expect(pageCommand('Show battery voltage over the last five minutes'), isNull);
+    expect(pageCommand('Is anything wrong with the truck?'), isNull);
+  });
+
+  test('an uploaded drive is not remembered or sent to the copilot', () async {
+    final c = DriveController(_api());
+    await c.start();
+    final before = c.recent.length;
+    await c.upload([1]);
+    expect(c.drive!.uploaded, isTrue);
+    expect(c.recent, hasLength(before));
+    c.dispose();
   });
 
   test('scrubbing hides alerts that have not happened yet', () async {

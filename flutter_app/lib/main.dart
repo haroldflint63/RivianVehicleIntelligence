@@ -4,6 +4,7 @@ import 'package:flutter/semantics.dart';
 
 import 'api.dart';
 import 'live_controller.dart';
+import 'settings.dart';
 import 'shell.dart';
 import 'theme.dart';
 
@@ -24,29 +25,32 @@ class VehicleApp extends StatefulWidget {
 }
 
 class _VehicleAppState extends State<VehicleApp> {
-  ThemeMode _mode = ThemeMode.system;
+  final _settings = AppSettings();
 
   @override
-  Widget build(BuildContext context) => MaterialApp(
-    title: 'Vehicle Intelligence',
-    debugShowCheckedModeBanner: false,
-    theme: buildTheme(Brightness.light),
-    darkTheme: buildTheme(Brightness.dark),
-    themeMode: _mode,
-    onGenerateInitialRoutes: (path) => [_home(path)],
-    onGenerateRoute: (settings) => _home(settings.name ?? '/'),
+  void dispose() {
+    _settings.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: _settings,
+    builder:
+        (context, _) => MaterialApp(
+          title: 'Vehicle Intelligence',
+          debugShowCheckedModeBanner: false,
+          theme: buildTheme(Brightness.light),
+          darkTheme: buildTheme(Brightness.dark),
+          themeMode: _settings.theme,
+          onGenerateInitialRoutes: (path) => [_home(path)],
+          onGenerateRoute: (settings) => _home(settings.name ?? '/'),
+        ),
   );
 
   Route<void> _home(String path) => MaterialPageRoute(
     builder:
-        (context) => Shell(
-          api: widget.api,
-          live: widget.live,
-          initialPath: path,
-          onToggleTheme: () {
-            final dark = Theme.of(context).brightness == Brightness.dark;
-            setState(() => _mode = dark ? ThemeMode.light : ThemeMode.dark);
-          },
-        ),
+        (context) =>
+            Shell(api: widget.api, live: widget.live, settings: _settings, initialPath: path),
   );
 }

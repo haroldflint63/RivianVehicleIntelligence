@@ -33,6 +33,7 @@ class _TripPageState extends State<TripPage> {
   Place? _from = const Place(37.77493, -122.41942, 'San Francisco, California');
   Place? _to = const Place(39.32796, -120.18325, 'Truckee, California');
   double _start = 0.7;
+  int _departIn = 0;
   Trip? _trip;
   String? _error;
   bool _busy = false;
@@ -54,7 +55,7 @@ class _TripPageState extends State<TripPage> {
       _error = null;
     });
     try {
-      final t = await widget.api.trip(a, b, _start);
+      final t = await widget.api.trip(a, b, _start, _departIn);
       if (mounted) setState(() => _trip = t);
     } on ApiException catch (e) {
       if (mounted) {
@@ -104,6 +105,20 @@ class _TripPageState extends State<TripPage> {
                     ],
                   ),
                 ),
+                DropdownMenu<int>(
+                  width: field == 230 ? 170 : field,
+                  label: const Text('Leaving'),
+                  initialSelection: _departIn,
+                  requestFocusOnTap: false,
+                  onSelected: (v) => _departIn = v ?? 0,
+                  dropdownMenuEntries: const [
+                    DropdownMenuEntry(value: 0, label: 'Now'),
+                    DropdownMenuEntry(value: 6, label: 'In 6 hours'),
+                    DropdownMenuEntry(value: 12, label: 'In 12 hours'),
+                    DropdownMenuEntry(value: 24, label: 'Tomorrow'),
+                    DropdownMenuEntry(value: 48, label: 'In 2 days'),
+                  ],
+                ),
                 FilledButton(
                   onPressed: _busy ? null : () => unawaited(_plan()),
                   child: Text(_busy ? 'Planning…' : 'Plan trip'),
@@ -122,7 +137,7 @@ class _TripPageState extends State<TripPage> {
         AnimatedOpacity(
           duration: const Duration(milliseconds: 200),
           opacity: _busy ? 0.45 : 1,
-          child: _Result(_trip!),
+          child: _Options(_trip!, key: ValueKey(_trip)),
         ),
     ],
   );
@@ -190,9 +205,85 @@ class _PlaceField extends StatelessWidget {
   }
 }
 
+/// Four ways to make the same trip, then the details of the chosen one.
+class _Options extends StatefulWidget {
+  const _Options(this.trip, {super.key});
+  final Trip trip;
+
+  @override
+  State<_Options> createState() => _OptionsState();
+}
+
+class _OptionsState extends State<_Options> {
+  int _chosen = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final text = Theme.of(context).textTheme;
+    final options = widget.trip.options;
+    String key(TripOption o) =>
+        '${o.totalMinutes} ${o.kwh} ${[for (final s in o.stops) '${s.name}${s.depart}']}';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Columns(
+          minWidth: 190,
+          children: [
+            for (final (i, o) in options.indexed)
+              Semantics(
+                button: true,
+                selected: i == _chosen,
+                child: Material(
+                  color: p.card,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    side: BorderSide(color: i == _chosen ? p.good : p.line, width: 1.5),
+                  ),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () => setState(() => _chosen = i),
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(o.name, style: text.titleMedium),
+                          Text(
+                            i > 0 && key(o) == key(options.first) ? 'Same as fastest' : o.note,
+                            style: text.bodySmall!.copyWith(color: p.inkSoft),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            o.feasible ? _hours(o.totalMinutes) : 'Not possible',
+                            style: text.titleLarge!.copyWith(fontFeatures: tabular),
+                          ),
+                          Text(
+                            o.feasible
+                                ? '${o.stops.length} ${o.stops.length == 1 ? 'stop' : 'stops'}, '
+                                    '${o.kwh.round()} kWh, arrive ${_pct(o.arrive)}'
+                                : 'Needs more charge',
+                            style: text.bodySmall,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        _Result(widget.trip, options[_chosen]),
+      ],
+    );
+  }
+}
+
 class _Result extends StatelessWidget {
-  const _Result(this.t);
-  final Trip t;
+  const _Result(this.trip, this.t);
+  final Trip trip;
+  final TripOption t;
 
   String get _headline {
     if (!t.feasible) return 'Not possible from this charge';
@@ -232,7 +323,7 @@ class _Result extends StatelessWidget {
               const SizedBox(height: 8),
               Text(
                 t.feasible
-                    ? 'You arrive in ${t.destination} with about ${_pct(t.arrive)}, most likely '
+                    ? 'You arrive in ${trip.destination} with about ${_pct(t.arrive)}, most likely '
                         'between ${_pct(t.arriveLow)} and ${_pct(t.arriveHigh)}. In '
                         '${_pct(t.confidence)} of simulated trips the truck never drops below '
                         'the ${_pct(t.reserve)} reserve.'
@@ -257,7 +348,7 @@ class _Result extends StatelessWidget {
             Reading(
               label: 'Charging',
               value: _hours(t.chargeMinutes),
-              note: t.stops.isEmpty ? 'None needed' : 'Includes plugging in',
+              note: t.stops.isEmpty ? 'None needed' : 'About \$${t.cost.round()}, estimated',
             ),
             Reading(
               label: 'Energy',
@@ -273,8 +364,8 @@ class _Result extends StatelessWidget {
           max: 2,
           children: [
             ClipRRect(
-              borderRadius: BorderRadius.circular(10),
-              child: SizedBox(height: 330, child: _RouteMap(t)),
+              borderRadius: BorderRadius.circular(14),
+              child: SizedBox(height: 330, child: _RouteMap(trip, t)),
             ),
             if (t.feasible)
               Panel(
@@ -351,9 +442,10 @@ class _Result extends StatelessWidget {
         if (t.feasible) ...[const SectionTitle('Where the energy goes'), Panel(child: _Drivers(t))],
         const SizedBox(height: 16),
         Text(
-          'Current weather, ${t.coldestF == t.warmestF ? '${t.coldestF}' : '${t.coldestF} to ${t.warmestF}'} °F on the route. Charger list '
-          'from the US Department of Energy, ${t.chargersUpdated}. Live charger status and '
-          'traffic are not included, so check before you leave.',
+          'Forecast for each point at the time you would reach it: ${t.coldestF == t.warmestF ? '${t.coldestF}' : '${t.coldestF} to ${t.warmestF}'} °F. Charger list from the US Department of Energy, '
+          '${trip.chargersUpdated}. Cost assumes \$${trip.pricePerKwh.toStringAsFixed(2)} per kWh, because '
+          'networks do not publish an open price feed. Traffic and live charger status are not '
+          'included, so check before you leave.',
           style: text.bodySmall!.copyWith(color: p.inkSoft),
         ),
       ],
@@ -380,7 +472,7 @@ class _Number extends StatelessWidget {
 
 class _Drivers extends StatelessWidget {
   const _Drivers(this.t);
-  final Trip t;
+  final TripOption t;
 
   @override
   Widget build(BuildContext context) {
@@ -438,16 +530,17 @@ class _Drivers extends StatelessWidget {
 }
 
 class _RouteMap extends StatelessWidget {
-  const _RouteMap(this.t);
-  final Trip t;
+  const _RouteMap(this.trip, this.t);
+  final Trip trip;
+  final TripOption t;
 
   @override
   Widget build(BuildContext context) {
     final line = [for (final q in t.profile) LatLng(q.lat, q.lon)];
     return Semantics(
-      label: 'Map of the route from ${t.origin} to ${t.destination}',
+      label: 'Map of the route from ${trip.origin} to ${trip.destination}',
       child: FlutterMap(
-        key: ValueKey('${t.origin}${t.destination}${t.stops.length}'),
+        key: ValueKey('${trip.origin}${trip.destination}${t.id}'),
         options: MapOptions(
           initialCameraFit: CameraFit.bounds(
             bounds: LatLngBounds.fromPoints(line),

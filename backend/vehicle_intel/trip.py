@@ -14,7 +14,7 @@ import gzip
 import json
 import math
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from itertools import accumulate, pairwise
 from pathlib import Path
@@ -28,6 +28,8 @@ DATA = Path(__file__).resolve().parents[1] / "data" / "dc_fast_chargers.json.gz"
 MAX_CHARGE = 0.90
 STOP_OVERHEAD_MIN = 6.0  # leaving the highway, parking, plugging in
 DRAWS = 300
+EFFICIENT_PACE = 0.9
+PRICE_PER_KWH = 0.48  # assumed US average for fast charging. Networks do not publish an open feed.
 
 
 @dataclass(frozen=True)
@@ -276,11 +278,13 @@ def choose_stops(
     candidates: list[Candidate],
     start_soc: float,
     reserve: float,
+    stop_cost_min: float = 0.0,
 ) -> list[Stop] | None:
     """Fastest feasible set of stops, or None if the trip cannot be done.
 
     Works forward along the route. A state is (charger, arrival charge rounded down to a
-    whole percent); rounding down keeps every plan on the safe side.
+    whole percent); rounding down keeps every plan on the safe side. `stop_cost_min` is an extra
+    penalty per stop, for people who would rather wait longer once than stop twice.
     """
     pack = R1T_LIKE.usable_kwh
     total = marks[-1]
@@ -315,7 +319,7 @@ def choose_stops(
                 depart = target / 100
                 if depart <= arrive:
                     continue
-                now = cost[state] + STOP_OVERHEAD_MIN
+                now = cost[state] + STOP_OVERHEAD_MIN + stop_cost_min
                 now += charge_minutes(arrive, depart, c.station.kw)
                 if (best_end is None or now < best_end[0]) and leg_ok(
                     energy[i], depart, i, None
@@ -371,6 +375,25 @@ def percentile(sorted_values: list[float], q: float) -> float:
     return sorted_values[min(len(sorted_values) - 1, int(q * len(sorted_values)))]
 
 
+@dataclass(frozen=True)
+class Energy:
+    """Energy used up to each mark: the expected case, many varied cases, and a bad day."""
+
+    expected: list[float]
+    draws: list[list[float]]
+    pessimistic: list[float]
+
+
+def energy_for(intervals: list[Interval], seed: int = 7) -> Energy:
+    rng = random.Random(seed)
+    draws = [cumulative_kwh(intervals, Unknowns.draw(rng)) for _ in range(DRAWS)]
+    return Energy(
+        cumulative_kwh(intervals, Unknowns()),
+        draws,
+        [percentile(sorted(column), 0.9) for column in zip(*draws, strict=True)],
+    )
+
+
 def plan_from_intervals(
     points: list[tuple[float, float]],
     marks: list[float],
@@ -378,14 +401,13 @@ def plan_from_intervals(
     stations: list[Station],
     start_soc: float,
     reserve: float,
-    seed: int = 7,
+    energy: Energy | None = None,
+    stop_cost_min: float = 0.0,
 ) -> dict[str, Any]:
-    rng = random.Random(seed)
-    expected = cumulative_kwh(intervals, Unknowns())
-    draws = [cumulative_kwh(intervals, Unknowns.draw(rng)) for _ in range(DRAWS)]
-    pessimistic = [percentile(sorted(column), 0.9) for column in zip(*draws, strict=True)]
+    energy = energy or energy_for(intervals)
+    expected, draws, pessimistic = energy.expected, energy.draws, energy.pessimistic
     candidates = find_candidates(points, marks, stations)
-    stops = choose_stops(marks, pessimistic, candidates, start_soc, reserve)
+    stops = choose_stops(marks, pessimistic, candidates, start_soc, reserve, stop_cost_min)
     feasible = stops is not None
     plan = stops or []
 
@@ -394,6 +416,8 @@ def plan_from_intervals(
     columns = [sorted(c) for c in zip(*(r[0] for r in runs), strict=True)]
     drive_min = sum(leg.distance_m / leg.speed for leg in intervals) / 60
     charge_min = sum(s.minutes + STOP_OVERHEAD_MIN for s in plan)
+    bought = sum(max(0.0, s.depart_soc - a) for s, a in zip(plan, arrivals, strict=False))
+    bought *= R1T_LIKE.usable_kwh
     miles = marks[-1] / physics.M_PER_MI
     flat = [Interval(i.distance_m, i.speed, 0.0, 20.0, 0.0, 0.0) for i in intervals]
     mild = [
@@ -412,6 +436,8 @@ def plan_from_intervals(
         "drive_minutes": round(drive_min),
         "charge_minutes": round(charge_min),
         "kwh": round(used, 1),
+        "charged_kwh": round(bought, 1),
+        "charge_cost_usd": round(bought * PRICE_PER_KWH, 2),
         "wh_per_mi": round(used * 1000 / miles),
         "arrive_soc": round(arrivals[-1], 3),
         "arrive_soc_low": round(columns[-1][int(0.1 * DRAWS)], 3),
@@ -455,36 +481,126 @@ def plan_from_intervals(
     }
 
 
-async def plan_trip(
-    providers: Providers, origin: Place, destination: Place, start_soc: float, reserve: float
-) -> dict[str, Any]:
-    route = await providers.route(origin, destination)
-    if sum(route.distances_m) < 1_000:
-        raise NotFoundError("Those places are less than a mile apart.")
-    if sum(route.distances_m) > 3_000_000:
-        raise NotFoundError("That trip is over 1,860 miles. Try a shorter leg.")
+def slower(intervals: list[Interval], pace: float) -> list[Interval]:
+    return [replace(i, speed=i.speed * pace) for i in intervals]
+
+
+@dataclass(frozen=True)
+class Leg:
+    """One road route with its terrain and forecast."""
+
+    points: list[tuple[float, float]]
+    marks: list[float]
+    intervals: list[Interval]
+    climb_m: float
+    temps_c: list[float]
+
+
+async def _survey(providers: Providers, route: Route, depart_h: float) -> Leg:
     points, marks, speeds = resample(route)
     n = min(10, max(2, int(marks[-1] / 60_000) + 1))
-    spots = [points[round(k * (len(points) - 1) / (n - 1))] for k in range(n)]
+    at = [round(k * (len(points) - 1) / (n - 1)) for k in range(n)]
+    clock = [
+        0.0,
+        *accumulate((b - a) / v / 3600 for (a, b), v in zip(pairwise(marks), speeds, strict=True)),
+    ]
     elevations, weather = await asyncio.gather(
-        providers.elevations(points), providers.weather(spots)
+        providers.elevations(points),
+        providers.weather([points[i] for i in at], [depart_h + clock[i] for i in at]),
     )
-    intervals = build_intervals(points, marks, speeds, elevations, weather)
-    updated, stations = load_stations()
-    plan = await asyncio.to_thread(
-        plan_from_intervals, points, marks, intervals, stations, start_soc, reserve
+    heights = smooth(elevations)
+    return Leg(
+        points,
+        marks,
+        build_intervals(points, marks, speeds, elevations, weather),
+        sum(max(0.0, b - a) for a, b in pairwise(heights)),
+        [w.temp_c for w in weather],
     )
-    temps = [physics_f(w.temp_c) for w in weather]
+
+
+def compare_options(legs: list[Leg], start_soc: float, reserve: float) -> list[dict[str, Any]]:
+    """The same trip planned for four different priorities. The fastest comes first."""
+    _, stations = load_stations()
+    fastest = legs[0]
+    energy = energy_for(fastest.intervals)
+    # Lowest energy: the best road at a gentler pace, since drag grows with speed squared.
+    eased = [replace(leg, intervals=slower(leg.intervals, EFFICIENT_PACE)) for leg in legs]
+    thrifty = min(eased, key=lambda leg: cumulative_kwh(leg.intervals, Unknowns())[-1])
+    cautious = max(0.2, reserve + 0.1)
+
+    def option(
+        id_: str, name: str, note: str, leg: Leg, e: Energy, keep: float, stop_cost: float = 0.0
+    ) -> dict[str, Any]:
+        plan = plan_from_intervals(
+            leg.points, leg.marks, leg.intervals, stations, start_soc, keep, e, stop_cost
+        )
+        return {
+            "id": id_,
+            "name": name,
+            "note": note,
+            "reserve_soc": keep,
+            "coldest_f": round(physics_f(min(leg.temps_c))),
+            "warmest_f": round(physics_f(max(leg.temps_c))),
+            "climb_ft": round(leg.climb_m * 3.281),
+            **plan,
+        }
+
+    return [
+        option("fastest", "Fastest", "Least total time", fastest, energy, reserve),
+        option(
+            "efficient",
+            "Least energy",
+            "Driving 10% slower",
+            thrifty,
+            energy_for(thrifty.intervals),
+            reserve,
+        ),
+        option(
+            "fewest_stops",
+            "Fewest stops",
+            "Charges longer to stop less",
+            fastest,
+            energy,
+            reserve,
+            60.0,
+        ),
+        option(
+            "reserve",
+            "Most reserve",
+            f"Never below {cautious:.0%}",
+            fastest,
+            energy,
+            cautious,
+        ),
+    ]
+
+
+async def plan_trip(
+    providers: Providers,
+    origin: Place,
+    destination: Place,
+    start_soc: float,
+    reserve: float,
+    depart_h: float = 0.0,
+) -> dict[str, Any]:
+    routes = await providers.routes(origin, destination)
+    if sum(routes[0].distances_m) < 1_000:
+        raise NotFoundError("Those places are less than a mile apart.")
+    if sum(routes[0].distances_m) > 3_000_000:
+        raise NotFoundError("That trip is over 1,860 miles. Try a shorter leg.")
+    legs = await asyncio.gather(*(_survey(providers, r, depart_h) for r in routes[:2]))
+    options = await asyncio.to_thread(compare_options, list(legs), start_soc, reserve)
+    updated, _ = load_stations()
     return {
         "origin": origin.label,
         "destination": destination.label,
         "start_soc": start_soc,
-        "reserve_soc": reserve,
-        "coldest_f": round(min(temps)),
-        "warmest_f": round(max(temps)),
-        "climb_ft": round(sum(max(0.0, b - a) for a, b in pairwise(smooth(elevations))) * 3.281),
+        "depart_in_hours": depart_h,
         "charger_data_updated": updated,
-        **plan,
+        "price_per_kwh": PRICE_PER_KWH,
+        "routes_compared": len(legs),
+        **options[0],
+        "options": options,
     }
 
 

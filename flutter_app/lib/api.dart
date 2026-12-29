@@ -57,15 +57,157 @@ class Drive {
       outside = _doubles((j['series'] as Json)['outside_f']),
       voltage = _doubles((j['series'] as Json)['voltage']),
       tires = [for (final t in (j['series'] as Json)['tires'] as List) _doubles(t)],
+      grade = _doubles((j['series'] as Json)['grade_pct']),
+      pack = _doubles((j['series'] as Json)['pack_f']),
+      insights = Insights(j['insights'] as Json),
       events = _rows(j['events'], VehicleEvent.new);
 
   final String scenario, name, summary, fault;
   final int seed;
   final int? onset;
   final List<double> speed, power, soc, range, motor, motorExpected, outside, voltage;
+  final List<double> grade, pack;
+  final Insights insights;
   final List<List<double>> tires;
   final List<VehicleEvent> events;
   int get length => speed.length;
+  bool get uploaded => scenario == 'upload';
+
+  /// Energy per mile since the start.
+  int efficiency(int t) {
+    var wh = 0.0, miles = 0.0;
+    for (var i = 0; i <= t; i++) {
+      wh += power[i] / 3.6;
+      miles += speed[i] / 3600;
+    }
+    return miles < 0.05 ? 0 : (wh / miles).round();
+  }
+}
+
+class SystemInsight {
+  SystemInsight(this.id, Json j)
+    : name = j['name'] as String,
+      alarmT = j['alarm_t'] as int?,
+      threshold = (j['threshold'] as num?)?.toDouble(),
+      margin = _doubles(j['margin']),
+      health = (j['health'] as List).cast<int>(),
+      risk = {
+        for (final e in (j['risk'] as Json).entries)
+          int.parse(e.key): [for (final v in e.value as List) (v as num?)?.toDouble()],
+      };
+  final String id, name;
+  final int? alarmT;
+  final double? threshold;
+  final List<double> margin;
+  final List<int> health;
+
+  /// Chance of an alarm within 30, 60 or 120 seconds. Null once the alarm has fired.
+  final Map<int, List<double?>> risk;
+}
+
+/// Health and early warnings, worked out every few seconds of the drive.
+class Insights {
+  Insights(Json j)
+    : t = (j['t'] as List).cast<int>(),
+      health = (j['health'] as List).cast<int>(),
+      systems = [
+        for (final e in (j['systems'] as Json).entries) SystemInsight(e.key, e.value as Json),
+      ],
+      forecast = {
+        for (final e in (j['motor_forecast_f'] as Json).entries)
+          int.parse(e.key): (
+            _doubles((e.value as Json)['values']),
+            _d((e.value as Json)['p90_error']),
+          ),
+      };
+  final List<int> t, health;
+  final List<SystemInsight> systems;
+
+  /// Motor temperature 30, 60 and 120 s ahead, and the error 90% of test cases stay within.
+  final Map<int, (List<double>, double)> forecast;
+
+  /// Position of the latest result at or before [time], or null in the first three minutes.
+  int? at(int time) {
+    final i = t.lastIndexWhere((x) => x <= time);
+    return i < 0 ? null : i;
+  }
+
+  /// The system most likely to raise an alarm within a minute, if that is more likely than not.
+  SystemInsight? warning(int? i) {
+    if (i == null) return null;
+    double risk(SystemInsight s) => s.risk[60]?[i] ?? 0;
+    final top = systems.reduce((a, b) => risk(b) > risk(a) ? b : a);
+    return risk(top) >= 0.5 ? top : null;
+  }
+
+  SystemInsight system(String id) => systems.firstWhere((s) => s.id == id);
+}
+
+class Contribution {
+  Contribution(Json j)
+    : label = j['label'] as String,
+      unit = j['unit'] as String,
+      value = _d(j['value']),
+      effect = _d(j['effect']);
+  final String label, unit;
+  final double value, effect;
+}
+
+class Explanation {
+  Explanation(Json j)
+    : name = j['name'] as String,
+      confirmed = j['confirmed'] as bool,
+      evidence = j['evidence'] as String?,
+      alternatives = (j['alternatives'] as List).cast<String>(),
+      nextStep = j['next_step'] as String,
+      note = j['note'] as String?,
+      t = j['t'] as int,
+      risk = (j['risk'] as num?)?.toDouble(),
+      typical = (j['typical_risk'] as num?)?.toDouble(),
+      observed = ((j['observed_when_similar'] as Json?)?['observed'] as num?)?.toDouble(),
+      observedCount = (j['observed_when_similar'] as Json?)?['n'] as int?,
+      contributions = _rows(j['contributions'], Contribution.new);
+  final String name, nextStep;
+  final String? evidence, note;
+  final bool confirmed;
+  final List<String> alternatives;
+  final int t;
+  final double? risk, typical, observed;
+  final int? observedCount;
+  final List<Contribution> contributions;
+}
+
+class Complaint {
+  Complaint(Json j)
+    : id = j['id'] as int,
+      filed = j['filed'] as String,
+      groups = (j['groups'] as List).cast<String>(),
+      summary = j['summary'] as String,
+      crash = j['crash'] as bool,
+      fire = j['fire'] as bool;
+  final int id;
+  final String filed, summary;
+  final List<String> groups;
+  final bool crash, fire;
+}
+
+class Complaints {
+  Complaints(Json j)
+    : total = j['total'] as int,
+      crashes = j['crashes'] as int,
+      fires = j['fires'] as int,
+      byGroup = {
+        for (final g in (j['by_group'] as List).cast<Json>())
+          g['name'] as String: g['count'] as int,
+      },
+      byMonth = {
+        for (final g in (j['by_month'] as List).cast<Json>())
+          g['month'] as String: g['count'] as int,
+      },
+      rows = _rows(j['complaints'], Complaint.new);
+  final int total, crashes, fires;
+  final Map<String, int> byGroup, byMonth;
+  final List<Complaint> rows;
 }
 
 class Place {
@@ -106,10 +248,11 @@ class ProfilePoint {
   final double mile, lat, lon, soc, low, high;
 }
 
-class Trip {
-  Trip(Json j)
-    : origin = j['origin'] as String,
-      destination = j['destination'] as String,
+class TripOption {
+  TripOption(Json j)
+    : id = j['id'] as String,
+      name = j['name'] as String,
+      note = j['note'] as String,
       feasible = j['feasible'] as bool,
       miles = _d(j['miles']),
       driveMinutes = j['drive_minutes'] as int,
@@ -124,17 +267,32 @@ class Trip {
       coldestF = j['coldest_f'] as int,
       warmestF = j['warmest_f'] as int,
       climbFt = j['climb_ft'] as int,
-      chargersUpdated = j['charger_data_updated'] as String,
+      cost = _d(j['charge_cost_usd']),
       drivers = {for (final e in (j['energy_drivers_kwh'] as Json).entries) e.key: _d(e.value)},
       stops = _rows(j['stops'], ChargeStop.new),
       profile = _rows(j['profile'], ProfilePoint.new);
-  final String origin, destination, chargersUpdated;
+  final String id, name, note;
   final bool feasible;
-  final double miles, kwh, arrive, arriveLow, arriveHigh, reserve, confidence;
+  final double cost, miles, kwh, arrive, arriveLow, arriveHigh, reserve, confidence;
   final int driveMinutes, chargeMinutes, whPerMile, coldestF, warmestF, climbFt;
   final Map<String, double> drivers;
   final List<ChargeStop> stops;
   final List<ProfilePoint> profile;
+  int get totalMinutes => driveMinutes + chargeMinutes;
+}
+
+class Trip {
+  Trip(Json j)
+    : origin = j['origin'] as String,
+      destination = j['destination'] as String,
+      chargersUpdated = j['charger_data_updated'] as String,
+      pricePerKwh = _d(j['price_per_kwh']),
+      options = _rows(j['options'], TripOption.new);
+  final String origin, destination, chargersUpdated;
+  final double pricePerKwh;
+
+  /// The fastest plan first.
+  final List<TripOption> options;
 }
 
 class Recall {
@@ -200,10 +358,12 @@ class CopilotReply {
     : text = j['text'] as String,
       verified = j['verified'] as bool,
       model = j['model'] as String?,
-      tools = (j['tools'] as List).cast<String>();
+      tools = (j['tools'] as List).cast<String>(),
+      chart = j['chart'] as Json?;
   final String text;
   final bool verified;
   final String? model;
+  final Json? chart;
   final List<String> tools;
 }
 
@@ -214,7 +374,12 @@ class Api {
   final http.Client _client;
   final String _base;
 
-  Future<dynamic> _send(String path, {Json? body, Map<String, String>? query}) async {
+  Future<dynamic> _send(
+    String path, {
+    Json? body,
+    List<int>? raw,
+    Map<String, String>? query,
+  }) async {
     final uri =
         Uri.base
             .resolve('$_base/api/$path')
@@ -222,7 +387,9 @@ class Api {
             .removeFragment();
     http.Response r;
     try {
-      r = await (body == null
+      r = await (raw != null
+              ? _client.post(uri, headers: {'Content-Type': 'text/csv'}, body: raw)
+              : body == null
               ? _client.get(uri)
               : _client.post(
                 uri,
@@ -249,12 +416,32 @@ class Api {
   Future<List<Scenario>> scenarios() async => _rows(await _send('scenarios'), Scenario.new);
   Future<Drive> drive(String scenario, int seed) async =>
       Drive(await _send('drives/$scenario/$seed') as Json);
+  Future<Explanation> explain(Drive d, String system, int t, int horizon) async => Explanation(
+    await _send(
+          'drives/${d.scenario}/${d.seed}/explain',
+          query: {'system': system, 't': '$t', 'horizon': '$horizon'},
+        )
+        as Json,
+  );
+  Future<Json> chart(Json spec, Drive d, int t) async =>
+      await _send('chart', body: {'spec': spec, 'scenario': d.scenario, 'seed': d.seed, 't': t})
+          as Json;
+  Future<Drive> upload(List<int> csv) async => Drive(await _send('telemetry', raw: csv) as Json);
+  Future<Json> models() async => await _send('models') as Json;
+  Future<Json> health() async => await _send('health') as Json;
+  Future<Complaints> complaints(String model, int year, String q) async => Complaints(
+    await _send('complaints', query: {'model': model, 'year': '$year', if (q.isNotEmpty) 'q': q})
+        as Json,
+  );
+  String csvUrl(Drive d) => '$_base/api/drives/${d.scenario}/${d.seed}/telemetry.csv';
+  String reportUrl(Drive d, int t) => '$_base/api/drives/${d.scenario}/${d.seed}/report.pdf?t=$t';
+
   Future<Benchmark> benchmark() async => Benchmark(await _send('benchmark') as Json);
   Future<List<Place>> places(String q) async =>
       _rows(await _send('places', query: {'q': q}), Place.fromJson);
   Future<List<Recall>> recalls(String model, int year) async =>
       _rows(await _send('recalls', query: {'model': model, 'year': '$year'}), Recall.new);
-  Future<Trip> trip(Place a, Place b, double startSoc) async => Trip(
+  Future<Trip> trip(Place a, Place b, double startSoc, [int departIn = 0]) async => Trip(
     await _send(
           'trip',
           query: {
@@ -265,6 +452,7 @@ class Api {
             'to_lon': '${b.lon}',
             'to_label': b.label,
             'start_soc': startSoc.toStringAsFixed(2),
+            if (departIn > 0) 'depart_in_hours': '$departIn',
           },
         )
         as Json,

@@ -14,7 +14,8 @@ def test_same_seed_same_drive():
 def test_showcase_drive_names_the_right_fault_after_it_starts(scenario):
     d = run_drive(scenario.id, scenario.demo_seed)
     claims = [e for e in d.events if e.fault is not Fault.NONE]
-    assert [e.fault for e in claims] == [scenario.fault]
+    expected = [f for f in (scenario.fault, scenario.second) if f is not Fault.NONE]
+    assert [e.fault for e in claims] == expected
     assert d.truth.onset_s is not None and claims[0].t >= d.truth.onset_s
 
 

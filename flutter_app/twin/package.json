@@ -1,0 +1,9 @@
+{
+  "name": "vehicle-twin",
+  "private": true,
+  "description": "Source of the 3D truck. `npm install && npm run build` writes web/twin/twin.js.",
+  "scripts": {
+    "build": "esbuild twin.js --bundle --minify --format=esm --outfile=../web/twin/twin.js"
+  },
+  "devDependencies": { "esbuild": "^0.25.0", "three": "0.188.0" }
+}

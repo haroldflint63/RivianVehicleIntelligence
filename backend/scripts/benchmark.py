@@ -22,7 +22,10 @@ from vehicle_intel.detectors import (
     TirePressureMonitor,
     ZScoreBaseline,
 )
-from vehicle_intel.simulator import SCENARIOS, Fault, ground_truth, simulate
+from vehicle_intel.simulator import SCENARIOS as ALL_SCENARIOS
+from vehicle_intel.simulator import Fault, ground_truth, simulate
+
+SCENARIOS = {k: s for k, s in ALL_SCENARIOS.items() if s.scored}
 
 DURATION = 720
 SYSTEMS: dict[str, Callable[[], list[Detector]]] = {

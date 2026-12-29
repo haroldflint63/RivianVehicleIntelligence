@@ -1,10 +1,14 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'api.dart';
 import 'drive_controller.dart' show clock;
+import 'platform/platform.dart';
+import 'settings.dart';
 import 'theme.dart';
+import 'widgets/chart_view.dart';
 
 class ChatTurn {
   ChatTurn.user(this.text, this.about) : fromUser = true, reply = null;
@@ -33,8 +37,9 @@ class CopilotContext {
 }
 
 class CopilotController extends ChangeNotifier {
-  CopilotController(this._api, this._context);
+  CopilotController(this._api, this._context, this.settings);
   final Api _api;
+  final AppSettings settings;
   final CopilotContext? Function() _context;
   final List<ChatTurn> turns = [];
   bool busy = false;
@@ -44,9 +49,28 @@ class CopilotController extends ChangeNotifier {
   /// Call when an alert is raised, so older answers can say they are out of date.
   void refresh() => notifyListeners();
 
+  /// Why the vehicle on screen cannot be asked about, if it cannot.
+  String? Function()? blocked;
+
+  /// Moves the app when a voice command names a page. Returns true if it did.
+  bool Function(String text)? command;
+
+  void clear() {
+    if (busy) return;
+    turns.clear();
+    error = null;
+    quiet();
+    notifyListeners();
+  }
+
   Future<void> ask(String question) async {
-    final d = _context();
     if (busy || question.trim().isEmpty) return;
+    if (blocked?.call() case final String why) {
+      error = why;
+      notifyListeners();
+      return;
+    }
+    final d = _context();
     if (d == null) {
       error = 'The vehicle data has not loaded yet. Ask again in a moment.';
       notifyListeners();
@@ -72,13 +96,16 @@ class CopilotController extends ChangeNotifier {
     final same = turns.where((t) => t.about.label == d.label).toList();
     final recent = same.length > 9 ? same.sublist(same.length - 9) : same;
     try {
-      final reply = await _api.ask([
-        for (final t in recent)
-          {
-            'role': t.fromUser ? 'user' : 'assistant',
-            'content': t.text.length > 1200 ? t.text.substring(0, 1200) : t.text,
-          },
-      ], d.request);
+      final reply = await _api.ask(
+        [
+          for (final t in recent)
+            {
+              'role': t.fromUser ? 'user' : 'assistant',
+              'content': t.text.length > 1200 ? t.text.substring(0, 1200) : t.text,
+            },
+        ],
+        {...d.request, 'engineer': settings.engineer},
+      );
       turns.add(ChatTurn.answer(reply, d));
     } on ApiException catch (e) {
       error = e.message;
@@ -94,23 +121,64 @@ class CopilotController extends ChangeNotifier {
   }
 }
 
-const _suggestions = [
-  'Is anything wrong with the truck?',
-  'Can I make it from San Francisco to Truckee, CA?',
-  'How far can I go at 75 mph when it is 10 °F?',
-  'Any 2022 R1T recalls about seat belts?',
-];
+/// Questions worth asking on each page.
+const _suggestions = {
+  'diagnostics': [
+    'What evidence supports this alert?',
+    'Could a sensor be wrong instead of the part?',
+    'Is it safe to keep driving?',
+  ],
+  'maintenance': [
+    'What is most likely to need service?',
+    'Why is the risk what it is right now?',
+    'How accurate are these forecasts?',
+  ],
+  'trip': [
+    'Can I make it from San Francisco to Truckee, CA?',
+    'What is the weather in Truckee, CA for the next 12 hours?',
+    'How far can I go at 75 mph when it is 10 °F?',
+  ],
+  'reliability': [
+    'Any 2022 R1T recalls about seat belts?',
+    'What do 2023 R1S owners complain about?',
+  ],
+  'analytics': [
+    'Graph motor temperature against speed.',
+    'Show battery voltage over the last five minutes.',
+    'Compare highway and city energy use in a chart.',
+  ],
+  'models': [
+    'How accurate are the fault detectors?',
+    'How early does the model warn about battery faults?',
+  ],
+  '': [
+    'Is anything wrong with the truck?',
+    'Compare motor temperature with vehicle speed in a chart.',
+    'Can I make it from San Francisco to Truckee, CA?',
+    'Any 2022 R1T recalls about seat belts?',
+  ],
+};
 
 const _toolNames = {
   'get_vehicle_status': 'vehicle sensors',
   'estimate_range': 'range model',
   'plan_trip': 'trip planner',
   'search_recalls': 'NHTSA recalls',
+  'get_history': 'drive history',
+  'predict_risk': 'risk model',
+  'make_chart': 'drive history',
+  'compare_drives': 'drive comparison',
+  'search_complaints': 'NHTSA complaints',
+  'get_forecast': 'Open-Meteo forecast',
+  'model_performance': 'test results',
 };
 
 class CopilotPanel extends StatefulWidget {
-  const CopilotPanel(this.controller, {super.key, this.onClose});
+  const CopilotPanel(this.controller, {super.key, this.page = '', this.onClose});
   final CopilotController controller;
+
+  /// The page being viewed, which decides the suggested questions.
+  final String page;
   final VoidCallback? onClose;
 
   @override
@@ -131,6 +199,7 @@ class _CopilotPanelState extends State<CopilotPanel> {
   @override
   void dispose() {
     widget.controller.removeListener(_toEnd);
+    _stop?.call();
     _input.dispose();
     _focus.dispose();
     _scroll.dispose();
@@ -140,6 +209,31 @@ class _CopilotPanelState extends State<CopilotPanel> {
   void _toEnd() => WidgetsBinding.instance.addPostFrameCallback((_) {
     if (_scroll.hasClients) _scroll.jumpTo(_scroll.position.maxScrollExtent);
   });
+
+  void Function()? _stop;
+  String? _voiceProblem;
+
+  void _listen() {
+    if (_stop != null) return _stop!();
+    quiet();
+    setState(() {
+      _voiceProblem = null;
+      _stop = listen(
+        (heard) {
+          if (!mounted) return;
+          if (widget.controller.command?.call(heard) ?? false) return;
+          _ask(heard);
+        },
+        (problem) {
+          if (!mounted) return;
+          setState(() {
+            _stop = null;
+            _voiceProblem = problem.isEmpty ? null : problem;
+          });
+        },
+      );
+    });
+  }
 
   void _ask(String q) {
     if (widget.controller.busy) return;
@@ -153,7 +247,7 @@ class _CopilotPanelState extends State<CopilotPanel> {
     final p = Palette.of(context);
     final text = Theme.of(context).textTheme;
     return ListenableBuilder(
-      listenable: widget.controller,
+      listenable: Listenable.merge([widget.controller, widget.controller.settings]),
       builder: (context, _) {
         final c = widget.controller;
         return Column(
@@ -164,6 +258,22 @@ class _CopilotPanelState extends State<CopilotPanel> {
               child: Row(
                 children: [
                   Expanded(child: Text('Copilot', style: text.titleLarge)),
+                  Tooltip(
+                    message:
+                        c.settings.engineer
+                            ? 'Answers use technical terms'
+                            : 'Answers use everyday words',
+                    child: TextButton(
+                      onPressed: () => c.settings.setEngineer(!c.settings.engineer),
+                      child: Text(c.settings.engineer ? 'Engineer' : 'Plain'),
+                    ),
+                  ),
+                  if (c.turns.isNotEmpty)
+                    IconButton(
+                      tooltip: 'New chat',
+                      onPressed: c.busy ? null : c.clear,
+                      icon: const Icon(Icons.add_comment_outlined, size: 20),
+                    ),
                   if (widget.onClose != null)
                     IconButton(
                       tooltip: 'Close',
@@ -185,7 +295,7 @@ class _CopilotPanelState extends State<CopilotPanel> {
                       style: text.bodyMedium!.copyWith(color: p.inkSoft),
                     ),
                     const SizedBox(height: 16),
-                    for (final s in _suggestions)
+                    for (final s in _suggestions[widget.page] ?? _suggestions['']!)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 8),
                         child: OutlinedButton(
@@ -205,7 +315,7 @@ class _CopilotPanelState extends State<CopilotPanel> {
                       child: Text('Checking the data…', style: TextStyle(color: p.inkSoft)),
                     ),
                   if (c.error != null) ...[
-                    Text(c.error!, style: TextStyle(color: p.critical)),
+                    Text(c.error!, style: TextStyle(color: p.criticalText)),
                     const SizedBox(height: 8),
                     if (c.turns.isNotEmpty)
                       Align(
@@ -216,6 +326,20 @@ class _CopilotPanelState extends State<CopilotPanel> {
                 ],
               ),
             ),
+            if (_stop != null || _voiceProblem != null)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    _voiceProblem ?? 'Listening. Ask a question or name a page to open.',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      color: _voiceProblem == null ? p.inkSoft : p.criticalText,
+                    ),
+                  ),
+                ),
+              ),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
               child: TextField(
@@ -228,10 +352,25 @@ class _CopilotPanelState extends State<CopilotPanel> {
                   hintText: 'Ask a question',
                   counterText: '',
                   fillColor: p.page,
-                  suffixIcon: IconButton(
-                    tooltip: 'Send',
-                    onPressed: () => _ask(_input.text),
-                    icon: const Icon(Icons.arrow_upward, size: 20),
+                  suffixIcon: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (canListen)
+                        IconButton(
+                          tooltip: _stop == null ? 'Ask by voice' : 'Stop listening',
+                          onPressed: _listen,
+                          icon: Icon(
+                            _stop == null ? Icons.mic_none : Icons.stop_circle_outlined,
+                            size: 20,
+                            color: _stop == null ? null : p.accent,
+                          ),
+                        ),
+                      IconButton(
+                        tooltip: 'Send',
+                        onPressed: () => _ask(_input.text),
+                        icon: const Icon(Icons.arrow_upward, size: 20),
+                      ),
+                    ],
                   ),
                 ),
               ),
@@ -297,6 +436,11 @@ class _Turn extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Semantics(liveRegion: true, child: SelectableText(turn.text)),
+          if (r.chart != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 12, bottom: 6),
+              child: ChartView(r.chart!, compact: true),
+            ),
           const SizedBox(height: 6),
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -309,6 +453,13 @@ class _Turn extends StatelessWidget {
               Expanded(
                 child: Text(note, style: TextStyle(fontSize: 13, color: p.inkSoft, height: 1.35)),
               ),
+              if (kIsWeb)
+                IconButton(
+                  tooltip: 'Read aloud',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => speak(turn.text),
+                  icon: Icon(Icons.volume_up_outlined, size: 17, color: p.inkSoft),
+                ),
             ],
           ),
           if (newer != null)

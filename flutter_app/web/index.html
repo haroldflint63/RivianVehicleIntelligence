@@ -5,9 +5,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Vehicle Intelligence: EV fault detection and trip planning</title>
-  <meta name="description" content="A simulated electric pickup that finds its own faults with physics, plans real road trips with live weather and chargers, and explains itself through a checked AI copilot.">
+  <meta name="description" content="A simulated electric pickup in 3D that finds its own faults with physics, warns early with machine learning, plans real road trips and explains itself.">
   <link rel="canonical" href="https://rivian-vehicle-intelligence.vercel.app/">
-  <meta name="theme-color" content="#131514">
+  <meta name="theme-color" content="#101418">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Vehicle Intelligence">
   <meta property="og:description" content="Physics-based EV fault detection, real trip planning and a copilot whose numbers are checked.">
@@ -19,14 +19,10 @@
   <link rel="icon" type="image/png" href="favicon.png">
   <link rel="manifest" href="manifest.json">
   <style>
-    body { margin: 0; background: #131514; color: #f1f2ef; font: 16px/1.5 system-ui, sans-serif; }
+    body { margin: 0; background: #101418; color: #f8fafc; font: 16px/1.5 system-ui, sans-serif; }
     #boot { max-width: 34rem; margin: 22vh auto 0; padding: 0 1.5rem; }
     #boot h1 { font-size: 1.75rem; margin: 0 0 .5rem; }
-    #boot p { color: #a9afab; margin: 0; }
-    @media (prefers-color-scheme: light) {
-      body { background: #f3f4f1; color: #191c1a; }
-      #boot p { color: #59605c; }
-    }
+    #boot p { color: #94a3b8; margin: 0; }
   </style>
 </head>
 <body>
@@ -38,6 +34,7 @@
   <script>
     addEventListener('flutter-first-frame', () => document.getElementById('boot').remove());
   </script>
+  <script src="voice.js"></script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

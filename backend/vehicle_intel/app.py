@@ -14,22 +14,33 @@ from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 import httpx
-from fastapi import FastAPI, HTTPException, Path, Query, Request, Response, WebSocket
+from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request, Response, WebSocket
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StringConstraints
 
 from .copilot import Copilot
 from .detectors import c_to_f
-from .drive import run_drive
+from .drive import Drive, run_drive
+from .features import FEATURES
+from .insights import explain, insights, model_report
 from .live import LIVE_SECONDS, MAX_LIVE, TRUCKS, InjectionIn, serve_live, truck_drive
 from .physics import MPS_PER_MPH
 from .providers import NotFoundError, Place, Providers, UpstreamError
+from .reliability import search, summarise
 from .simulator import SCENARIOS
+from .telemetry import (
+    ChartError,
+    ChartSpec,
+    TelemetryFileError,
+    build_chart,
+    from_csv,
+    to_csv,
+)
 from .trip import DATA, load_stations, plan_trip
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 log = logging.getLogger("vehicle_intel")
-VERSION = "4.0.0"
+VERSION = "5.0.0"
 BENCHMARK = DATA.with_name("benchmark.json")
 
 
@@ -60,6 +71,9 @@ LIMITS = {
     "/api/trip": 15,
     "/api/places": 60,
     "/api/recalls": 30,
+    "/api/complaints": 30,
+    "/api/telemetry": 10,
+    "/api/chart": 60,
 }
 
 
@@ -139,6 +153,7 @@ class CopilotIn(BaseModel):
     # Set when asking about a truck in the live fleet instead of a recorded drive.
     truck: int | None = Field(None, ge=0, lt=len(TRUCKS))
     injections: list[InjectionIn] = Field(default_factory=list, max_length=len(TRUCKS))
+    engineer: bool = False
 
 
 @app.get("/api/health")
@@ -168,16 +183,30 @@ async def scenarios() -> list[dict[str, Any]]:
 
 
 @lru_cache(maxsize=32)
-def drive_payload(scenario: str, seed: int) -> str:
-    d = run_drive(scenario, seed)
+def cached_drive(scenario: str, seed: int) -> Drive:
+    return run_drive(scenario, seed)
+
+
+def known_drive(scenario: str, seed: Annotated[int, Path(ge=0, le=1_000_000)]) -> Drive:
+    if scenario not in SCENARIOS:
+        raise HTTPException(404, "No such scenario.")
+    return cached_drive(scenario, seed)
+
+
+KnownDrive = Annotated[Drive, Depends(known_drive)]
+FOREVER = {"Cache-Control": "public, max-age=3600, s-maxage=86400"}
+
+
+def drive_payload(d: Drive) -> str:
     rs = d.readings
     return json.dumps(
         {
             "scenario": d.scenario.id,
             "name": d.scenario.name,
             "summary": d.scenario.summary,
-            "seed": seed,
+            "seed": d.seed,
             "truth": {"fault": d.truth.fault.value, "onset_s": d.truth.onset_s},
+            "insights": insights(d),
             "series": {
                 "speed_mph": [round(r.speed_mps / MPS_PER_MPH, 1) for r in rs],
                 "power_kw": [round(r.power_w / 1000, 1) for r in rs],
@@ -198,15 +227,81 @@ def drive_payload(scenario: str, seed: int) -> str:
 
 
 @app.get("/api/drives/{scenario}/{seed}")
-def drive(scenario: str, seed: Annotated[int, Path(ge=0, le=1_000_000)]) -> Response:
-    if scenario not in SCENARIOS:
-        raise HTTPException(404, "No such scenario.")
+def drive(d: KnownDrive) -> Response:
     # A drive never changes for a given seed, so let the CDN keep it.
+    return Response(drive_payload(d), media_type="application/json", headers=FOREVER)
+
+
+@app.get("/api/drives/{scenario}/{seed}/telemetry.csv")
+def drive_csv(d: KnownDrive) -> Response:
+    name = f"{d.scenario.id}-{d.seed}.csv"
     return Response(
-        drive_payload(scenario, seed),
-        media_type="application/json",
-        headers={"Cache-Control": "public, max-age=3600, s-maxage=86400"},
+        to_csv(d),
+        media_type="text/csv",
+        headers={**FOREVER, "Content-Disposition": f'attachment; filename="{name}"'},
     )
+
+
+@app.get("/api/drives/{scenario}/{seed}/explain")
+def drive_explain(
+    d: KnownDrive,
+    system: Literal["cooling", "tire", "battery"],
+    t: Annotated[int, Query(ge=0, lt=720)],
+    horizon: Literal["30", "60", "120"] = "60",
+) -> dict[str, Any]:
+    return explain(d, t, system, int(horizon))
+
+
+@app.get("/api/drives/{scenario}/{seed}/report.pdf")
+def drive_report(d: KnownDrive, t: Annotated[int, Query(ge=0, lt=720)] = 719) -> Response:
+    # Imported here because the PDF library is only needed for this route.
+    from .report import build_report
+
+    name = f"health-report-{d.scenario.id}-{d.seed}.pdf"
+    return Response(
+        build_report(d, t, cached_drive),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{name}"'},
+    )
+
+
+class ChartIn(BaseModel):
+    spec: ChartSpec
+    scenario: str = "normal"
+    seed: int = Field(1, ge=0, le=1_000_000)
+    t: int = Field(719, ge=0, lt=720)
+
+
+@app.post("/api/chart")
+def chart(body: ChartIn) -> dict[str, Any]:
+    d = known_drive(body.scenario, body.seed)
+    try:
+        return build_chart(body.spec, d, body.t, cached_drive)
+    except ChartError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/telemetry")
+async def telemetry(request: Request) -> Response:
+    """Runs the detectors and models over an uploaded CSV. The file is not stored."""
+    raw = bytearray()
+    async for chunk in request.stream():
+        raw += chunk
+        if len(raw) > 1_000_000:
+            raise HTTPException(413, "The file is larger than 1 MB.")
+    try:
+        d = await asyncio.to_thread(from_csv, raw.decode("utf-8"))
+    except UnicodeDecodeError as exc:
+        raise HTTPException(422, "That does not look like a text CSV file.") from exc
+    except TelemetryFileError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return Response(await asyncio.to_thread(drive_payload, d), media_type="application/json")
+
+
+@app.get("/api/models")
+def models() -> dict[str, Any]:
+    """Test results for the early-warning models, written by ml/train.py."""
+    return {**model_report(), "labels": {f.id: f.label for f in FEATURES}}
 
 
 @app.websocket("/api/live")
@@ -266,6 +361,7 @@ async def trip(
     to_label: Label,
     start_soc: Annotated[float, Query(ge=0.1, le=1.0)] = 0.8,
     reserve_soc: Annotated[float, Query(ge=0.05, le=0.3)] = 0.1,
+    depart_in_hours: Annotated[int, Query(ge=0, le=48)] = 0,
 ) -> dict[str, Any]:
     plan = await plan_trip(
         request.app.state.providers,
@@ -273,8 +369,9 @@ async def trip(
         Place(to_lat, to_lon, to_label),
         start_soc,
         reserve_soc,
+        depart_in_hours,
     )
-    # A GET so the CDN can hold it: weather is current for about 15 minutes.
+    # A GET so the CDN can hold it: the forecast barely changes in 15 minutes.
     response.headers["Cache-Control"] = "public, s-maxage=900, stale-while-revalidate=3600"
     return plan
 
@@ -287,6 +384,18 @@ async def recalls(
     return found
 
 
+@app.get("/api/complaints")
+async def complaints(
+    request: Request,
+    model: Literal["R1T", "R1S"],
+    year: Annotated[int, Query(ge=2021, le=2030)],
+    q: Annotated[str, Query(max_length=60)] = "",
+) -> dict[str, Any]:
+    """Owner reports sent to NHTSA. Unverified, and not a failure rate."""
+    rows = search(await request.app.state.providers.complaints(model, year), q)
+    return {**summarise(rows), "complaints": rows[:100]}
+
+
 @app.post("/api/copilot")
 async def copilot(request: Request, body: CopilotIn) -> dict[str, Any]:
     if body.scenario not in SCENARIOS:
@@ -294,10 +403,10 @@ async def copilot(request: Request, body: CopilotIn) -> dict[str, Any]:
     if body.messages[-1].role != "user":
         raise HTTPException(422, "The last message must be from the user.")
     if body.truck is None:
-        drive = await asyncio.to_thread(run_drive, body.scenario, body.seed)
+        drive = await asyncio.to_thread(cached_drive, body.scenario, body.seed)
     else:
         drive = await asyncio.to_thread(truck_drive, body.truck, body.injections, body.t)
     answer = await request.app.state.copilot.ask(
-        [m.model_dump() for m in body.messages], drive, body.t
+        [m.model_dump() for m in body.messages], drive, body.t, body.engineer
     )
     return asdict(answer)

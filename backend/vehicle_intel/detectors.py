@@ -106,6 +106,16 @@ class MotorThermalMonitor:
         """What the sensor should read, including what was learned about this truck."""
         return None if self.expected_c is None else self.expected_c + self._bias
 
+    @property
+    def accepted_c(self) -> float:
+        """Last reading that was physically possible."""
+        return self._last_good
+
+    @property
+    def margin_used(self) -> float:
+        """0 is quiet, 1 is the alarm level."""
+        return min(1.0, self._cusum / self._alarm)
+
     def update(self, r: Reading) -> Event | None:
         s = self._spec
         if self.expected_c is None:
@@ -188,6 +198,15 @@ class TirePressureMonitor:
         self._smooth = [0.0] * 4
         self._reported = False
 
+    @property
+    def drops_psi(self) -> tuple[float, ...]:
+        """Pressure each tire has lost relative to the others."""
+        return tuple(-x for x in self._smooth)
+
+    @property
+    def margin_used(self) -> float:
+        return min(1.0, max(0.0, *self.drops_psi) / self.ALARM_PSI)
+
     def update(self, r: Reading) -> Event | None:
         for i, psi in enumerate(r.tires_psi):
             others = sorted(p for j, p in enumerate(r.tires_psi) if j != i)
@@ -234,6 +253,10 @@ class PackResistanceMonitor:
         self._held = 0
         self.ratio = 1.0
         self._reported = False
+
+    @property
+    def margin_used(self) -> float:
+        return min(1.0, max(0.0, (self.ratio - 1.0) / (self.ALARM_RATIO - 1.0)))
 
     def update(self, r: Reading) -> Event | None:
         sag = physics.open_circuit_voltage(self._spec, r.soc) - r.voltage_v

@@ -28,7 +28,7 @@ jobs:
       - run: ruff check . && ruff format --check .
       - run: mypy
       # Includes a detection-quality gate: see tests/test_benchmark.py
-      - run: pytest -q
+      - run: pytest -q --cov=vehicle_intel --cov-fail-under=85
 
   app:
     runs-on: ubuntu-latest
@@ -46,3 +46,30 @@ jobs:
       - run: flutter analyze
       - run: flutter test
       - run: flutter build web --release --no-web-resources-cdn
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: flutter_app/build/web
+          retention-days: 1
+
+  browser:
+    needs: app
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: web
+          path: flutter_app/build/web
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: pip install -r requirements.txt uvicorn
+      - run: python scripts/serve.py &
+        working-directory: backend
+      - run: curl --retry 20 --retry-connrefused --retry-delay 1 -sf http://localhost:8000/api/health
+      - run: npm ci && npm test
+        working-directory: e2e

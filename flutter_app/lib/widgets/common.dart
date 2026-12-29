@@ -58,6 +58,71 @@ class PageBody extends StatelessWidget {
   }
 }
 
+BoxDecoration panelDecoration(Palette p, {Color? tint}) => BoxDecoration(
+  color: tint == null ? p.card : Color.alphaBlend(tint.withValues(alpha: 0.13), p.card),
+  borderRadius: BorderRadius.circular(14),
+  boxShadow: [BoxShadow(color: p.shadow, blurRadius: 12, offset: const Offset(0, 3))],
+);
+
+/// A card that leads somewhere. Works with a mouse, touch or the keyboard.
+class LinkPanel extends StatelessWidget {
+  const LinkPanel({
+    super.key,
+    required this.child,
+    required this.onTap,
+    this.padding = const EdgeInsets.all(16),
+  });
+  final Widget child;
+  final VoidCallback onTap;
+  final EdgeInsets padding;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    child: DecoratedBox(
+      decoration: panelDecoration(Palette.of(context)),
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: onTap,
+          child: Padding(padding: padding, child: child),
+        ),
+      ),
+    ),
+  );
+}
+
+/// Says plainly whether numbers come from the simulator, a file or the real world.
+class SourceChip extends StatelessWidget {
+  const SourceChip(this.label, {super.key, this.real = false, this.tip});
+  final String label;
+  final bool real;
+  final String? tip;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final chip = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: p.card,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: p.line),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(real ? Icons.public : Icons.memory, size: 15, color: real ? p.good : p.accent),
+          const SizedBox(width: 6),
+          Text(label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
+        ],
+      ),
+    );
+    return tip == null ? chip : Tooltip(message: tip, child: chip);
+  }
+}
+
 class Panel extends StatelessWidget {
   const Panel({super.key, required this.child, this.padding = const EdgeInsets.all(18)});
   final Widget child;
@@ -66,11 +131,7 @@ class Panel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
-    return Container(
-      padding: padding,
-      decoration: BoxDecoration(color: p.card, borderRadius: BorderRadius.circular(10)),
-      child: child,
-    );
+    return Container(padding: padding, decoration: panelDecoration(p), child: child);
   }
 }
 
@@ -180,19 +241,40 @@ class ErrorNotice extends StatelessWidget {
   }
 }
 
+/// Grey blocks in the shape of what is coming.
 class Loading extends StatelessWidget {
   const Loading(this.label, {super.key});
   final String label;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 48),
-    child: Column(
-      children: [
-        const SizedBox.square(dimension: 26, child: CircularProgressIndicator(strokeWidth: 2.5)),
-        const SizedBox(height: 14),
-        Text(label, style: TextStyle(color: Palette.of(context).inkSoft)),
-      ],
-    ),
-  );
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    Widget block(double height) => Container(
+      height: height,
+      decoration: BoxDecoration(color: p.card, borderRadius: BorderRadius.circular(14)),
+    );
+    return Semantics(
+      label: label,
+      liveRegion: true,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          block(92),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              for (var i = 0; i < 3; i++) ...[
+                if (i > 0) const SizedBox(width: 12),
+                Expanded(child: block(84)),
+              ],
+            ],
+          ),
+          const SizedBox(height: 12),
+          block(220),
+          const SizedBox(height: 12),
+          Text(label, style: TextStyle(color: p.inkSoft)),
+        ],
+      ),
+    );
+  }
 }

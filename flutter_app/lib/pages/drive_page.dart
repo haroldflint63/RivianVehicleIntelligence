@@ -8,6 +8,7 @@ import '../drive_controller.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/line_chart.dart';
+import '../widgets/playback.dart';
 
 const _tireNames = ['Front left', 'Front right', 'Rear left', 'Rear right'];
 
@@ -30,12 +31,12 @@ class DrivePage extends StatelessWidget {
       final c = controller;
       final d = c.drive;
       return PageBody(
-        title: 'Drive monitor',
+        title: 'Live drive',
         lead:
             'Pick a drive and watch the truck work out what is wrong. Each sensor is compared '
             'with what physics says it should read.',
         children: [
-          if (c.scenarios.isNotEmpty) _Picker(c),
+          if (c.scenarios.isNotEmpty) DrivePicker(c),
           const SizedBox(height: 14),
           if (c.error != null)
             ErrorNotice(c.error!, onRetry: () => unawaited(c.start()))
@@ -44,54 +45,23 @@ class DrivePage extends StatelessWidget {
           else ...[
             _Status(c),
             const SizedBox(height: 12),
-            _Playback(c),
+            PlaybackBar(c),
             const SizedBox(height: 12),
             _Readings(c, d),
             const SizedBox(height: 12),
             _Charts(c, d),
             const SectionTitle('Alerts'),
             _Events(c),
-            const SectionTitle('Check the answer'),
-            // A new key per drive hides the answer again.
-            _Truth(c, key: ValueKey('${d.scenario}-${d.seed}')),
+            if (!d.uploaded) ...[
+              const SectionTitle('Check the answer'),
+              // A new key per drive hides the answer again.
+              _Truth(c, key: ValueKey('${d.scenario}-${d.seed}')),
+            ],
           ],
         ],
       );
     },
   );
-}
-
-class _Picker extends StatelessWidget {
-  const _Picker(this.c);
-  final DriveController c;
-
-  @override
-  Widget build(BuildContext context) {
-    final current = c.scenarios.where((s) => s.id == c.drive?.scenario).firstOrNull;
-    return Wrap(
-      spacing: 12,
-      runSpacing: 10,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        DropdownMenu<Scenario>(
-          key: ValueKey(current?.id),
-          width: 280,
-          label: const Text('Drive'),
-          initialSelection: current,
-          requestFocusOnTap: false,
-          onSelected: (s) => s == null ? null : unawaited(c.load(s)),
-          dropdownMenuEntries: [
-            for (final s in c.scenarios) DropdownMenuEntry(value: s, label: s.name),
-          ],
-        ),
-        OutlinedButton.icon(
-          onPressed: c.loading ? null : () => unawaited(c.randomDrive()),
-          icon: const Icon(Icons.shuffle, size: 18),
-          label: const Text('Surprise me'),
-        ),
-      ],
-    );
-  }
 }
 
 class _Status extends StatelessWidget {
@@ -105,12 +75,9 @@ class _Status extends StatelessWidget {
     final a = c.alert;
     final color = a == null ? p.good : p.severity(a.severity);
     return AnimatedContainer(
-      duration: const Duration(milliseconds: 250),
+      duration: motion(context),
       padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: Color.alphaBlend(color.withValues(alpha: a == null ? 0.0 : 0.13), p.card),
-        borderRadius: BorderRadius.circular(10),
-      ),
+      decoration: panelDecoration(p, tint: a == null ? null : color),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -131,56 +98,6 @@ class _Status extends StatelessWidget {
                   Text(a?.action ?? 'Nothing has crossed its alarm limit.', style: text.bodyLarge),
                 ],
               ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _Playback extends StatelessWidget {
-  const _Playback(this.c);
-  final DriveController c;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = Palette.of(context);
-    final last = c.drive!.length - 1;
-    return Panel(
-      padding: const EdgeInsets.fromLTRB(8, 6, 14, 6),
-      child: Row(
-        children: [
-          IconButton(
-            tooltip: c.playing ? 'Pause' : 'Play',
-            onPressed: c.playing ? c.pause : c.play,
-            icon: Icon(c.playing ? Icons.pause : Icons.play_arrow),
-          ),
-          Expanded(
-            child: Slider(
-              value: c.t.toDouble(),
-              max: last.toDouble(),
-              semanticFormatterCallback: (v) => clock(v.round()),
-              onChanged: (v) => c.seek(v.round()),
-            ),
-          ),
-          Text(
-            '${clock(c.t)} / ${clock(last + 1)}',
-            style: TextStyle(fontSize: 13, color: p.inkSoft, fontFeatures: tabular),
-          ),
-          const SizedBox(width: 6),
-          PopupMenuButton<int>(
-            tooltip: 'Playback speed',
-            initialValue: c.speed,
-            onSelected: c.setSpeed,
-            itemBuilder:
-                (_) => [
-                  for (final s in DriveController.speeds)
-                    PopupMenuItem(value: s, child: Text('$s×')),
-                ],
-            child: Padding(
-              padding: const EdgeInsets.all(10),
-              child: Text('${c.speed}×', style: const TextStyle(fontWeight: FontWeight.w600)),
             ),
           ),
         ],

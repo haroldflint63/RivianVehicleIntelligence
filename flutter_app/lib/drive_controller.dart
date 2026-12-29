@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 
 import 'api.dart';
+import 'platform/platform.dart';
 
 /// Loads a drive and plays it back. The whole drive arrives at once, so pausing, scrubbing
 /// and replaying need no connection.
@@ -62,6 +63,7 @@ class DriveController extends ChangeNotifier {
       final next = await _api.drive(scenario.id, seed ?? scenario.demoSeed);
       if (request != _request) return;
       drive = next;
+      _remember(next);
       // Open with history on the charts and, on a showcase drive, about ten seconds of
       // playback before the first alert.
       final first = next.events.where((e) => e.severity != 'info').firstOrNull;
@@ -74,6 +76,44 @@ class DriveController extends ChangeNotifier {
       error = e.message;
       notifyListeners();
     }
+  }
+
+  /// Shows a recording from a file. Throws [ApiException] if the server rejects it.
+  Future<void> upload(List<int> csv) async {
+    final next = await _api.upload(csv);
+    _request++;
+    pause();
+    drive = next;
+    t = next.length - 1;
+    error = null;
+    loading = false;
+    _remember(next);
+    notifyListeners();
+  }
+
+  void restart() {
+    t = 0;
+    play();
+  }
+
+  /// Drives opened on this device, newest first. A drive is fully described by its scenario
+  /// and number, so nothing else needs storing.
+  List<(String, int, String)> recent = [
+    for (final line in (readSetting('recent') ?? '').split('\n'))
+      if (line.split('|') case [final id, final seed, final name] when int.tryParse(seed) != null)
+        (id, int.parse(seed), name),
+  ];
+
+  void _remember(Drive d) {
+    if (d.uploaded) return;
+    final entry = (d.scenario, d.seed, d.name);
+    recent = [entry, ...recent.where((r) => r != entry)].take(8).toList();
+    writeSetting('recent', recent.map((r) => '${r.$1}|${r.$2}|${r.$3}').join('\n'));
+  }
+
+  Future<void> openRecent((String, int, String) r) async {
+    final s = scenarios.where((s) => s.id == r.$1).firstOrNull;
+    if (s != null) await load(s, seed: r.$2);
   }
 
   Future<void> randomDrive() async {

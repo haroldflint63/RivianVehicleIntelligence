@@ -14,36 +14,61 @@ class Palette extends ThemeExtension<Palette> {
     required this.good,
     required this.warning,
     required this.critical,
+    required this.criticalText,
+    required this.raised,
+    required this.primary,
+    required this.accent,
+    required this.shadow,
   });
 
   final Color page, card, line, ink, inkSoft;
   final Color measured, expected;
   final Color good, warning, critical;
 
+  /// Critical red that is still readable as small text.
+  final Color criticalText;
+
+  /// One step above a card, for controls and tooltips.
+  final Color raised;
+
+  /// Filled buttons (with white text) and highlights.
+  final Color primary, accent;
+  final Color shadow;
+
   static const dark = Palette(
-    page: Color(0xFF131514),
-    card: Color(0xFF1D1F1E),
-    line: Color(0xFF343836),
-    ink: Color(0xFFF1F2EF),
-    inkSoft: Color(0xFFA9AFAB),
+    page: Color(0xFF101418),
+    card: Color(0xFF1B2229),
+    raised: Color(0xFF242D35),
+    line: Color(0xFF303B45),
+    ink: Color(0xFFF8FAFC),
+    inkSoft: Color(0xFF94A3B8),
     measured: Color(0xFFE76624),
     expected: Color(0xFF338CED),
-    good: Color(0xFF4CBF6B),
-    warning: Color(0xFFF0B429),
-    critical: Color(0xFFFF6B5E),
+    good: Color(0xFF34D399),
+    warning: Color(0xFFF59E0B),
+    critical: Color(0xFFEF4444),
+    criticalText: Color(0xFFF87171),
+    primary: Color(0xFF267A65),
+    accent: Color(0xFFFFB800),
+    shadow: Color(0x33000000),
   );
 
   static const light = Palette(
-    page: Color(0xFFF3F4F1),
+    page: Color(0xFFF4F6F8),
     card: Color(0xFFFFFFFF),
-    line: Color(0xFFDADDD8),
-    ink: Color(0xFF191C1A),
-    inkSoft: Color(0xFF59605C),
+    raised: Color(0xFFEDF1F4),
+    line: Color(0xFFDCE2E8),
+    ink: Color(0xFF101418),
+    inkSoft: Color(0xFF526071),
     measured: Color(0xFFD9541A),
     expected: Color(0xFF257DE0),
-    good: Color(0xFF14733A),
-    warning: Color(0xFF8A5A00),
-    critical: Color(0xFFB3261E),
+    good: Color(0xFF0B7A4B),
+    warning: Color(0xFF955800),
+    critical: Color(0xFFC62828),
+    criticalText: Color(0xFFC62828),
+    primary: Color(0xFF1F6B58),
+    accent: Color(0xFF8A6100),
+    shadow: Color(0x12101418),
   );
 
   static Palette of(BuildContext context) => Theme.of(context).extension<Palette>()!;
@@ -67,13 +92,17 @@ IconData severityIcon(String s) => switch (s) {
   _ => Icons.info_outline,
 };
 
+/// Zero when the device asks for less motion.
+Duration motion(BuildContext context, [int ms = 250]) =>
+    MediaQuery.disableAnimationsOf(context) ? Duration.zero : Duration(milliseconds: ms);
+
 const tabular = [FontFeature.tabularFigures()];
 
 ThemeData buildTheme(Brightness brightness) {
   final p = brightness == Brightness.dark ? Palette.dark : Palette.light;
   final scheme = ColorScheme.fromSeed(seedColor: p.expected, brightness: brightness).copyWith(
-    primary: p.ink,
-    onPrimary: p.page,
+    primary: p.primary,
+    onPrimary: Colors.white,
     surface: p.page,
     onSurface: p.ink,
     onSurfaceVariant: p.inkSoft,
@@ -82,7 +111,10 @@ ThemeData buildTheme(Brightness brightness) {
     outlineVariant: p.line,
     secondaryContainer: p.line,
     onSecondaryContainer: p.ink,
-    error: p.critical,
+    error: p.criticalText,
+    surfaceContainer: p.raised,
+    surfaceContainerLow: p.raised,
+    surfaceContainerHigh: p.raised,
   );
   final base = ThemeData(
     useMaterial3: true,
@@ -90,7 +122,7 @@ ThemeData buildTheme(Brightness brightness) {
     scaffoldBackgroundColor: p.page,
     fontFamily: 'Barlow',
   );
-  final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(8));
+  final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(10));
   return base.copyWith(
     extensions: [p],
     textTheme: base.textTheme
@@ -132,11 +164,14 @@ ThemeData buildTheme(Brightness brightness) {
         ),
       ),
     ),
+    textButtonTheme: TextButtonThemeData(style: TextButton.styleFrom(foregroundColor: p.good)),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
         shape: shape,
         foregroundColor: p.ink,
         side: BorderSide(color: p.line),
+        backgroundColor: p.card,
+        padding: const EdgeInsets.symmetric(horizontal: 14),
         minimumSize: const Size(0, 44),
         textStyle: const TextStyle(
           letterSpacing: 0,
@@ -149,22 +184,32 @@ ThemeData buildTheme(Brightness brightness) {
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: p.card,
-      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
       enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(10),
         borderSide: BorderSide(color: p.line),
       ),
       isDense: true,
     ),
+    tooltipTheme: TooltipThemeData(
+      waitDuration: const Duration(milliseconds: 350),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: p.raised,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: p.line),
+      ),
+      textStyle: TextStyle(fontFamily: 'Barlow', fontSize: 13, height: 1.4, color: p.ink),
+    ),
     navigationBarTheme: NavigationBarThemeData(
       backgroundColor: p.card,
-      indicatorColor: p.line,
+      indicatorColor: p.primary.withValues(alpha: 0.3),
       height: 66,
     ),
     sliderTheme: SliderThemeData(
-      activeTrackColor: p.ink,
+      activeTrackColor: p.primary,
       inactiveTrackColor: p.line,
-      thumbColor: p.ink,
+      thumbColor: p.good,
       overlayColor: p.ink.withValues(alpha: 0.08),
       trackHeight: 3,
     ),

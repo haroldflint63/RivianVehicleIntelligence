@@ -1,6 +1,11 @@
+import asyncio
+from datetime import UTC, datetime, timedelta
+
+import httpx
 import pytest
 
 from vehicle_intel import trip
+from vehicle_intel.providers import Providers
 from vehicle_intel.trip import Interval, Station, Unknowns
 
 STEP = 2_000.0
@@ -87,3 +92,44 @@ def test_charger_snapshot_is_sane():
 def test_distance_to_a_road_segment(p, expected):
     d, _ = trip.segment_distance_m(p, (40.0, -100.1), (40.0, -99.9), 0, 100)
     assert d == pytest.approx(expected, abs=5)
+
+
+def leg(km, temp_c=5.0):
+    points, marks, intervals = road(km, temp_c=temp_c)
+    return trip.Leg(points, marks, intervals, 0.0, [temp_c])
+
+
+def test_each_option_keeps_its_promise(monkeypatch):
+    road_ = leg(800)
+    stations = [station(road_.points, k) for k in range(60, 800, 60)]
+    monkeypatch.setattr(trip, "load_stations", lambda: ("today", stations))
+    options = {o["id"]: o for o in trip.compare_options([road_], 0.8, 0.1)}
+    fast, slow = options["fastest"], options["efficient"]
+    assert all(o["feasible"] for o in options.values())
+    assert slow["kwh"] < fast["kwh"] and slow["drive_minutes"] > fast["drive_minutes"]
+    assert len(options["fewest_stops"]["stops"]) <= len(fast["stops"])
+    assert min(s["arrive_soc"] for s in options["reserve"]["stops"]) >= 0.2
+    assert fast["charge_cost_usd"] == pytest.approx(
+        fast["charged_kwh"] * trip.PRICE_PER_KWH, abs=0.03
+    )
+
+
+def test_forecast_is_read_at_the_arrival_hour():
+    now = datetime.now(UTC)
+    start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    hours = [(start + timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M") for h in range(120)]
+    hourly = {
+        "time": hours,
+        "temperature_2m": list(range(120)),
+        "wind_speed_10m": [0] * 120,
+        "wind_direction_10m": [0] * 120,
+    }
+
+    async def go():
+        reply = httpx.Response(200, json=[{"hourly": hourly}] * 2)
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: reply)) as c:
+            return await Providers(c).weather([(40, -100), (41, -100)], [0.0, 10.0])
+
+    here, later = asyncio.run(go())
+    assert later.temp_c - here.temp_c == 10
+    assert abs(here.temp_c - (now - start).total_seconds() / 3600) <= 0.51

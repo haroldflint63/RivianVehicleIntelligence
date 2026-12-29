@@ -165,11 +165,9 @@ class _TruckList extends StatelessWidget {
                 c.select(x.index);
                 // On a phone the details are above the list.
                 if (MediaQuery.sizeOf(context).width < 800) {
-                  PrimaryScrollController.maybeOf(context)?.animateTo(
-                    0,
-                    duration: const Duration(milliseconds: 250),
-                    curve: Curves.easeOut,
-                  );
+                  PrimaryScrollController.maybeOf(
+                    context,
+                  )?.animateTo(0, duration: motion(context), curve: Curves.easeOut);
                 }
               },
               palette: p,
@@ -262,12 +260,9 @@ class _Detail extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         AnimatedContainer(
-          duration: const Duration(milliseconds: 250),
+          duration: motion(context),
           padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(
-            color: Color.alphaBlend(color.withValues(alpha: a == null ? 0 : 0.13), p.card),
-            borderRadius: BorderRadius.circular(10),
-          ),
+          decoration: panelDecoration(p, tint: a == null ? null : color),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
