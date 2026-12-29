@@ -1,0 +1,113 @@
+import asyncio
+import json
+
+import httpx
+import pytest
+
+from vehicle_intel.copilot import MODELS, Copilot, unsupported_numbers
+from vehicle_intel.providers import Providers
+from vehicle_intel.simulator import SCENARIOS
+
+SEED = SCENARIOS["cooling_failure"].demo_seed
+
+
+def say(text):
+    return httpx.Response(200, json={"choices": [{"message": {"content": text}}]})
+
+
+def call(name, args="{}"):
+    return httpx.Response(
+        200,
+        json={
+            "choices": [
+                {
+                    "message": {
+                        "content": "",
+                        "tool_calls": [
+                            {
+                                "id": "1",
+                                "type": "function",
+                                "function": {"name": name, "arguments": args},
+                            }
+                        ],
+                    }
+                }
+            ]
+        },
+    )
+
+
+def ask(replies, question="How is the truck?", key="test", t=700):
+    """Runs the copilot against scripted model replies. Returns the answer and requests sent."""
+    queue, sent = list(replies), []
+
+    def handler(request):
+        sent.append(json.loads(request.content))
+        return queue.pop(0)
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            bot = Copilot(client, Providers(client), key)
+            return await bot.ask(
+                [{"role": "user", "content": question}], "cooling_failure", SEED, t
+            )
+
+    return asyncio.run(go()), sent
+
+
+@pytest.mark.parametrize(
+    "answer,source,bad",
+    [
+        ("Charge is 74%.", '{"soc": 73.6}', []),
+        ("About 1,204 miles.", '{"m": 1204}', []),
+        ("It is 12.4 kWh.", '{"k": 12.41}', []),
+        ("You have 300 miles.", '{"m": 210}', ["300"]),
+    ],
+)
+def test_number_check(answer, source, bad):
+    assert unsupported_numbers(answer, [source]) == bad
+
+
+def test_tool_result_reaches_the_model_and_answer_is_verified():
+    answer, sent = ask([call("get_vehicle_status"), say("Motor cooling is failing. Ease off.")])
+    assert answer.verified and answer.tools == ["get_vehicle_status"]
+    assert "Motor cooling is failing" in sent[1]["messages"][-1]["content"]
+
+
+def test_invented_number_is_retried_then_flagged():
+    made_up = "You have 987 miles left."
+    answer, sent = ask([call("get_vehicle_status"), say(made_up), say(made_up)])
+    assert not answer.verified and answer.unsupported == ["987"]
+    assert "987" in sent[2]["messages"][-1]["content"]
+
+
+def test_rate_limit_moves_to_the_next_model():
+    answer, sent = ask([httpx.Response(429), say("All good.")])
+    assert answer.model == MODELS[1]
+    assert [s["model"] for s in sent] == list(MODELS[:2])
+
+
+def test_all_models_down_still_gives_the_real_alert():
+    answer, _ = ask([httpx.Response(500)] * len(MODELS))
+    assert answer.model is None and "cooling" in answer.text
+
+
+def test_repeated_answer_is_shown_once():
+    answer, _ = ask([say("All good here.All good here.")])
+    assert answer.text == "All good here."
+
+
+def test_no_key_makes_no_calls():
+    answer, sent = ask([], key="")
+    assert sent == [] and "cooling" in answer.text
+
+
+def test_bad_tool_arguments_do_not_crash():
+    answer, sent = ask([call("estimate_range", '{"speed_mph": "fast"}'), say("Try again.")])
+    assert answer.text == "Try again."
+    assert "not valid" in sent[1]["messages"][-1]["content"]
+
+
+def test_copilot_cannot_see_the_future():
+    _, sent = ask([call("get_vehicle_status"), say("Fine.")], t=60)
+    assert json.loads(sent[1]["messages"][-1]["content"])["active_alerts"] == "none"

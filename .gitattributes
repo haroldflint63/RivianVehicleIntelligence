@@ -1,0 +1,7 @@
+# Generated platform folders, not hand-written code
+flutter_app/android/** linguist-generated
+flutter_app/ios/** linguist-generated
+flutter_app/linux/** linguist-generated
+flutter_app/macos/** linguist-generated
+flutter_app/windows/** linguist-generated
+*.gz binary

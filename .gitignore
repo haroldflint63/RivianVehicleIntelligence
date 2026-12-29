@@ -28,3 +28,9 @@ flutter_app/.metadata
 *.swo
 .DS_Store
 Thumbs.db
+
+# Tool caches
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+.vercel
