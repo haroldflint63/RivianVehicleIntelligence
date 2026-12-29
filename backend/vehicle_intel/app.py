@@ -18,6 +18,7 @@ from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request, Respo
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StringConstraints
 
+from .connected_api import router
 from .copilot import Copilot
 from .detectors import c_to_f
 from .drive import Drive, run_drive
@@ -27,6 +28,7 @@ from .live import LIVE_SECONDS, MAX_LIVE, TRUCKS, InjectionIn, serve_live, truck
 from .physics import MPS_PER_MPH
 from .providers import NotFoundError, Place, Providers, UpstreamError
 from .reliability import search, summarise
+from .satellites import ConstellationSource
 from .simulator import SCENARIOS
 from .telemetry import (
     ChartError,
@@ -40,7 +42,7 @@ from .trip import DATA, load_stations, plan_trip
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 log = logging.getLogger("vehicle_intel")
-VERSION = "5.0.0"
+VERSION = "6.0.0"
 BENCHMARK = DATA.with_name("benchmark.json")
 
 
@@ -74,13 +76,19 @@ LIMITS = {
     "/api/complaints": 30,
     "/api/telemetry": 10,
     "/api/chart": 60,
+    "/api/missions/run": 20,
+    "/api/satellites/outlook": 60,
 }
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    client = httpx.AsyncClient(timeout=12, headers={"User-Agent": "vehicle-intelligence-demo/4.0"})
+    client = httpx.AsyncClient(timeout=12, headers={"User-Agent": "vehicle-intelligence-demo/6.0"})
     app.state.providers = Providers(client)
+    # Set by Vercel. Many instances share one CDN copy of the orbits instead of each fetching.
+    app.state.constellation = ConstellationSource(
+        client, mirror=os.environ.get("VERCEL_PROJECT_PRODUCTION_URL")
+    )
     app.state.copilot = Copilot(client, app.state.providers, os.environ.get("GROQ_API_KEY", ""))
     yield
     await client.aclose()
@@ -96,6 +104,7 @@ app = FastAPI(
     description="Simulated EV telemetry with physics-based fault detection, live trip planning, "
     "recalls and a grounded copilot. Independent project, not affiliated with Rivian.",
 )
+app.include_router(router)
 app.state.limiter = RateLimiter()
 app.state.live_count = 0
 

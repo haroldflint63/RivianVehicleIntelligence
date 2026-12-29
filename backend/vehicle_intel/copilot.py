@@ -292,6 +292,7 @@ ALERT_WORDS = {
     Fault.SENSOR: "sensor",
     Fault.TIRE: "tire",
     Fault.BATTERY: "resistance",
+    Fault.PACK_HEAT: "heating",
 }
 
 

@@ -15,7 +15,8 @@ HEALTHY = [i for i, t in enumerate(TRUCKS) if t.scheduled is None]
 @pytest.fixture
 def client(monkeypatch):
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
-    monkeypatch.setattr(live, "PACE_S", 0.0)
+    # Fast, but slow enough that the whole session cannot run out before a message arrives.
+    monkeypatch.setattr(live, "PACE_S", 0.02)
     app.state.limiter = RateLimiter()
     with TestClient(app) as c:
         yield c

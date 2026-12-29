@@ -9,6 +9,7 @@ from .detectors import (
     Event,
     MotorThermalMonitor,
     PackResistanceMonitor,
+    PackThermalMonitor,
     TirePressureMonitor,
 )
 from .simulator import SCENARIOS, Injection, Reading, Scenario, Truth, ground_truth, simulate
@@ -43,6 +44,7 @@ class Tracker:
             self.thermal,
             self.tires,
             self.pack,
+            PackThermalMonitor(),
             ColdPackAdvisor(),
         ]
         self._range = RangeEstimator()
