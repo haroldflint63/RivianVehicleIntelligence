@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 
 import 'api.dart';
+import 'live_controller.dart';
 import 'shell.dart';
 import 'theme.dart';
 
@@ -14,8 +15,9 @@ void main() {
 }
 
 class VehicleApp extends StatefulWidget {
-  const VehicleApp({super.key, required this.api});
+  const VehicleApp({super.key, required this.api, this.live});
   final Api api;
+  final LiveController? live;
 
   @override
   State<VehicleApp> createState() => _VehicleAppState();
@@ -39,6 +41,7 @@ class _VehicleAppState extends State<VehicleApp> {
     builder:
         (context) => Shell(
           api: widget.api,
+          live: widget.live,
           initialPath: path,
           onToggleTheme: () {
             final dark = Theme.of(context).brightness == Brightness.dark;

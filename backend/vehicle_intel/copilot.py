@@ -5,8 +5,8 @@ result. Before an answer is returned, every number in it is checked against the 
 tools (or the user) supplied; an answer with an unsupported number is retried once and then
 labelled unverified.
 
-The browser sends only (scenario, seed, time). The server recomputes the drive, so a client
-cannot feed the copilot invented vehicle data.
+The browser sends only which drive and what time. The server recomputes the drive, so a
+client cannot feed the copilot invented vehicle data.
 """
 
 import json
@@ -19,7 +19,7 @@ from typing import Any
 import httpx
 
 from .detectors import c_to_f
-from .drive import Drive, run_drive
+from .drive import Drive
 from .physics import MPS_PER_MPH, consumption_wh_per_mi
 from .providers import NotFoundError, Providers, UpstreamError
 from .simulator import Fault
@@ -325,8 +325,7 @@ class Copilot:
             }
         return {"error": "Unknown tool."}
 
-    async def ask(self, history: list[dict[str, str]], scenario: str, seed: int, t: int) -> Answer:
-        drive = run_drive(scenario, seed)
+    async def ask(self, history: list[dict[str, str]], drive: Drive, t: int) -> Answer:
         t = min(max(t, 0), len(drive.readings) - 1)
         if not self._key:
             return Answer(offline_answer(drive, t), True, None)

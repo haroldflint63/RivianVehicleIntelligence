@@ -2,22 +2,23 @@
 
 [![CI](https://github.com/haroldflint63/RivianVehicleIntelligence/actions/workflows/ci.yml/badge.svg)](https://github.com/haroldflint63/RivianVehicleIntelligence/actions/workflows/ci.yml)
 
-A simulated electric pickup that finds its own faults, plans real road trips and explains itself.
+A live fleet of simulated electric pickups that find their own faults, plan real road trips and explain themselves.
 
-**[Open the live demo](https://rivian-vehicle-intelligence.vercel.app)**. The first fault appears after about ten seconds.
+**[Open the live demo](https://rivian-vehicle-intelligence.vercel.app)**. Pick a truck, break its coolant pump and watch the detectors catch it.
 
-![Drive monitor showing a motor cooling fault](docs/drive.png)
+![Live fleet with a motor cooling fault on one truck and the copilot explaining it](docs/live.png)
 
-> Independent project, not affiliated with Rivian. The truck is simulated, using published R1T
+> Independent project, not affiliated with Rivian. The trucks are simulated, using published R1T
 > mass and range plus my own estimates for everything else.
 > Routes, weather, chargers and recalls are real.
 
 ## What it does
 
+- **Streams 12 trucks over one WebSocket.** You can break a part on any of them. If the server dies mid-stream, another one carries on from the same second, with no database.
 - **Finds faults by comparing each sensor with physics.** A motor that is hot because it is climbing is fine. A motor hotter than the climb explains has a cooling problem.
 - **Tells a broken sensor from a broken motor.** A jump faster than the motor could physically heat up is blamed on the sensor.
 - **Plans real trips.** It uses real roads, elevation, weather and 8,521 fast chargers, and says how confident it is.
-- **Answers questions with checked numbers.** The AI copilot must look facts up, and code checks every number in its answer.
+- **Answers questions with checked numbers.** The AI copilot must look facts up, and code checks every number in its answer. If a new alert makes an answer out of date, the answer says so.
 
 ## Does the detection work?
 
@@ -41,6 +42,7 @@ The first version alarmed on every healthy drive. CI fails if a change drops the
 ```mermaid
 flowchart LR
   UI[Flutter web app] -->|scenario + seed| API[FastAPI on Vercel]
+  UI <-->|WebSocket| LIVE[Live fleet] --> SIM
   API --> SIM[Seeded simulator] --> DET[Physics detectors]
   API --> TRIP[Trip planner]
   API --> COP[Copilot] -->|tools| DET & TRIP & NHTSA
@@ -51,6 +53,7 @@ flowchart LR
 | Decision | Why |
 |---|---|
 | A drive is a pure function of scenario and seed | The first version streamed from an always-on server. The free host suspended it and the demo died. Now any serverless instance can rebuild any drive, and every bug can be replayed. |
+| Live sessions are kept in the browser | Serverless cuts connections every few minutes. The browser sends back its last timestamp and the faults it added, and any server can rebuild the rest. See the [protocol](docs/live-protocol.md). |
 | The copilot gets a seed, never sensor values | The server recomputes the drive, so a browser can't feed the AI invented data. |
 | No AI in fault detection | Safety logic should be testable and work offline. The model only explains results. |
 | Three models tried in order | Each has its own free quota. If all fail, the answer comes straight from the vehicle data. |
@@ -88,6 +91,7 @@ cd ../flutter_app && flutter test
 
 ## Limits
 
+- Live trucks run at ten times real speed, for one simulated hour. Resuming works by recomputing the simulation, which real trucks would replace with a stored event log.
 - The motor, battery and drag values are estimates tuned so that 60 mph matches the published 314-mile range.
 - Trips ignore traffic, charger outages and towing. Weather is current, not forecast for arrival time.
 - The copilot check covers numbers, not wording. To limit invented problems, the server sends the real alert list with every question and adds any active fault the answer leaves out.

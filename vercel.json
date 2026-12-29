@@ -6,7 +6,7 @@
   "outputDirectory": "flutter_app/build/web",
   "functions": {
     "api/index.py": {
-      "maxDuration": 45,
+      "maxDuration": 300,
       "includeFiles": "backend/{vehicle_intel,data}/**",
       "excludeFiles": "{flutter_app,docs,backend/tests,backend/evals}/**"
     }

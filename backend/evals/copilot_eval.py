@@ -16,6 +16,7 @@ import httpx
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from vehicle_intel.copilot import Copilot
+from vehicle_intel.drive import run_drive
 from vehicle_intel.providers import Providers
 from vehicle_intel.simulator import SCENARIOS
 
@@ -104,8 +105,7 @@ async def main() -> None:
         for c in CASES:
             a = await bot.ask(
                 [{"role": "user", "content": c.question}],
-                c.scenario,
-                SCENARIOS[c.scenario].demo_seed,
+                run_drive(c.scenario, SCENARIOS[c.scenario].demo_seed),
                 c.t,
             )
             problems = []

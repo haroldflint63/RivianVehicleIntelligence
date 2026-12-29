@@ -11,7 +11,7 @@ from .detectors import (
     PackResistanceMonitor,
     TirePressureMonitor,
 )
-from .simulator import SCENARIOS, Reading, Scenario, Truth, ground_truth, simulate
+from .simulator import SCENARIOS, Injection, Reading, Scenario, Truth, ground_truth, simulate
 from .spec import R1T_LIKE
 
 
@@ -32,6 +32,29 @@ class RangeEstimator:
         return r.soc * R1T_LIKE.usable_kwh * 1000 / max(self._wh / self._miles, 50.0)
 
 
+class Tracker:
+    """Everything the truck works out from its sensors, one reading at a time."""
+
+    def __init__(self) -> None:
+        self._thermal = MotorThermalMonitor()
+        self._monitors: list[Detector] = [
+            self._thermal,
+            TirePressureMonitor(),
+            PackResistanceMonitor(),
+            ColdPackAdvisor(),
+        ]
+        self._range = RangeEstimator()
+        self.expected_motor_c = 0.0
+        self.range_mi = 0.0
+
+    def update(self, r: Reading) -> list[Event]:
+        events = [e for m in self._monitors if (e := m.update(r))]
+        baseline = self._thermal.baseline_c
+        self.expected_motor_c = r.motor_temp_c if baseline is None else baseline
+        self.range_mi = self._range.update(r)
+        return events
+
+
 @dataclass(frozen=True)
 class Drive:
     scenario: Scenario
@@ -43,23 +66,16 @@ class Drive:
     events: list[Event]
 
 
-def run_drive(scenario_id: str, seed: int, duration: int = 720) -> Drive:
+def run_drive(
+    scenario_id: str, seed: int, duration: int = 720, injection: Injection | None = None
+) -> Drive:
     scenario = SCENARIOS[scenario_id]
-    thermal = MotorThermalMonitor()
-    monitors: list[Detector] = [
-        thermal,
-        TirePressureMonitor(),
-        PackResistanceMonitor(),
-        ColdPackAdvisor(),
-    ]
-    estimator = RangeEstimator()
-    readings: list[Reading] = []
-    expected: list[float] = []
-    ranges: list[float] = []
-    events: list[Event] = []
-    for r in simulate(scenario, seed, duration):
-        readings.append(r)
-        events.extend(e for m in monitors if (e := m.update(r)))
-        expected.append(thermal.expected_c if thermal.expected_c is not None else r.motor_temp_c)
-        ranges.append(estimator.update(r))
-    return Drive(scenario, seed, ground_truth(scenario, seed), readings, expected, ranges, events)
+    truth = Truth(injection.fault, injection.at) if injection else ground_truth(scenario, seed)
+    tracker = Tracker()
+    drive = Drive(scenario, seed, truth, [], [], [], [])
+    for r in simulate(scenario, seed, duration, injection=injection):
+        drive.readings.append(r)
+        drive.events.extend(tracker.update(r))
+        drive.expected_motor_c.append(tracker.expected_motor_c)
+        drive.range_mi.append(tracker.range_mi)
+    return drive

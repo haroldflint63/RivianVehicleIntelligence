@@ -101,6 +101,11 @@ class MotorThermalMonitor:
         self._sensor_reported = False
         self._thermal_reported = False
 
+    @property
+    def baseline_c(self) -> float | None:
+        """What the sensor should read, including what was learned about this truck."""
+        return None if self.expected_c is None else self.expected_c + self._bias
+
     def update(self, r: Reading) -> Event | None:
         s = self._spec
         if self.expected_c is None:

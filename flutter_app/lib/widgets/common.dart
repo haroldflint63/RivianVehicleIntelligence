@@ -4,9 +4,16 @@ import '../theme.dart';
 
 /// Scrolling page with a readable maximum width.
 class PageBody extends StatelessWidget {
-  const PageBody({super.key, required this.title, this.lead, required this.children});
+  const PageBody({
+    super.key,
+    required this.title,
+    this.lead,
+    this.trailing,
+    required this.children,
+  });
   final String title;
   final String? lead;
+  final Widget? trailing;
   final List<Widget> children;
 
   @override
@@ -14,6 +21,7 @@ class PageBody extends StatelessWidget {
     final text = Theme.of(context).textTheme;
     final wide = MediaQuery.sizeOf(context).width >= 700;
     return SingleChildScrollView(
+      controller: PrimaryScrollController.maybeOf(context),
       padding: EdgeInsets.fromLTRB(wide ? 32 : 16, wide ? 28 : 18, wide ? 32 : 16, 96),
       child: Align(
         alignment: Alignment.topLeft,
@@ -22,7 +30,14 @@ class PageBody extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Semantics(header: true, child: Text(title, style: text.headlineMedium)),
+              Row(
+                children: [
+                  Expanded(
+                    child: Semantics(header: true, child: Text(title, style: text.headlineMedium)),
+                  ),
+                  if (trailing != null) trailing!,
+                ],
+              ),
               if (lead != null) ...[
                 const SizedBox(height: 6),
                 ConstrainedBox(
@@ -84,7 +99,9 @@ class Columns extends StatelessWidget {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
       const gap = 12.0;
-      final n = ((box.maxWidth + gap) / (minWidth + gap)).floor().clamp(1, max);
+      var n = ((box.maxWidth + gap) / (minWidth + gap)).floor().clamp(1, max);
+      // Two rows of two look better than three and a leftover.
+      if (n == 3 && children.length == 4) n = 2;
       final width = (box.maxWidth - gap * (n - 1)) / n;
       return Wrap(
         spacing: gap,

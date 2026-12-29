@@ -119,6 +119,14 @@ class Truth:
     onset_s: int | None
 
 
+@dataclass(frozen=True)
+class Injection:
+    """A fault someone switches on during a live drive. Always a serious one."""
+
+    fault: Fault
+    at: int
+
+
 def ground_truth(scenario: Scenario, seed: int) -> Truth:
     if scenario.fault is Fault.NONE:
         return Truth(Fault.NONE, None)
@@ -141,7 +149,7 @@ def _speed_targets(rng: random.Random, duration: int, climb: bool) -> list[float
 def _grades(rng: random.Random, duration: int, climb: bool) -> list[float]:
     grades: list[float] = []
     while len(grades) < duration:
-        steep = climb and len(grades) > 150
+        steep = climb and 150 < len(grades) < 1500
         value = rng.uniform(0.045, 0.065) if steep else rng.uniform(-0.015, 0.015)
         grades.extend([value] * rng.randint(40, 100))
     smooth, out = grades[0], []
@@ -152,10 +160,16 @@ def _grades(rng: random.Random, duration: int, climb: bool) -> list[float]:
 
 
 def simulate(
-    scenario: Scenario, seed: int, duration: int = 720, spec: VehicleSpec = R1T_LIKE
+    scenario: Scenario,
+    seed: int,
+    duration: int = 720,
+    spec: VehicleSpec = R1T_LIKE,
+    injection: Injection | None = None,
 ) -> Iterator[Reading]:
+    """An injection changes nothing before its start time, so a live drive can be rebuilt
+    from its seed and injections and will match what was already streamed."""
     rng = random.Random(f"{scenario.id}:{seed}")
-    truth = ground_truth(scenario, seed)
+    truth = Truth(injection.fault, injection.at) if injection else ground_truth(scenario, seed)
     onset = truth.onset_s if truth.onset_s is not None else duration + 1
 
     # This particular truck differs from the nominal one.
@@ -170,6 +184,8 @@ def simulate(
     leak_rate = rng.uniform(0.15, 2.5) / 60.0
     leak_tire = rng.randrange(4)
     r_growth = rng.uniform(0.2, 1.2)
+    if injection:
+        cooling_left, leak_rate, r_growth = 0.05, 2.2 / 60.0, 1.1
     glitch_until, glitch_size, next_glitch = -1, 0.0, onset
 
     targets = _speed_targets(rng, duration, scenario.climb)
@@ -225,7 +241,7 @@ def simulate(
         reported = motor_temp + rng.gauss(0.0, 0.5)
         if truth.fault is Fault.SENSOR and t >= next_glitch:
             glitch_until = t + rng.randint(1, 3)
-            glitch_size = rng.uniform(5.0, 90.0)
+            glitch_size = rng.uniform(40.0 if injection else 5.0, 90.0)
             next_glitch = t + rng.randint(45, 100)
         if t < glitch_until:
             reported += glitch_size

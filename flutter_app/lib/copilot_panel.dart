@@ -3,57 +3,83 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'api.dart';
-import 'drive_controller.dart';
+import 'drive_controller.dart' show clock;
 import 'theme.dart';
 
 class ChatTurn {
-  ChatTurn.user(this.text) : fromUser = true, reply = null;
-  ChatTurn.answer(CopilotReply this.reply) : fromUser = false, text = reply.text;
+  ChatTurn.user(this.text, this.about) : fromUser = true, reply = null;
+  ChatTurn.answer(CopilotReply this.reply, this.about) : fromUser = false, text = reply.text;
   final bool fromUser;
   final String text;
+
+  /// The truck or drive this was about.
+  final CopilotContext about;
   final CopilotReply? reply;
 }
 
+/// The vehicle a question is about.
+class CopilotContext {
+  const CopilotContext(this.label, this.at, this.request, this.alertSince);
+  final String label;
+
+  /// Seconds into the drive.
+  final int at;
+
+  /// The first alert raised on this vehicle after [at], if there has been one.
+  final VehicleEvent? Function() alertSince;
+
+  /// Identifies the vehicle and moment. The server recomputes the readings itself.
+  final Json request;
+}
+
 class CopilotController extends ChangeNotifier {
-  CopilotController(this._api, this._drive);
+  CopilotController(this._api, this._context);
   final Api _api;
-  final DriveController _drive;
+  final CopilotContext? Function() _context;
   final List<ChatTurn> turns = [];
   bool busy = false;
   String? error;
   bool _disposed = false;
 
+  /// Call when an alert is raised, so older answers can say they are out of date.
+  void refresh() => notifyListeners();
+
   Future<void> ask(String question) async {
-    final d = _drive.drive;
-    if (busy || question.trim().isEmpty || d == null) return;
-    turns.add(ChatTurn.user(question.trim()));
+    final d = _context();
+    if (busy || question.trim().isEmpty) return;
+    if (d == null) {
+      error = 'The vehicle data has not loaded yet. Ask again in a moment.';
+      notifyListeners();
+      return;
+    }
+    turns.add(ChatTurn.user(question.trim(), d));
     await _send(d);
   }
 
   Future<void> retry() async {
-    final d = _drive.drive;
-    if (!busy && d != null && turns.isNotEmpty) await _send(d);
+    final d = _context();
+    if (busy || d == null || turns.isEmpty) return;
+    // The viewer may have switched trucks since, so the question moves with them.
+    turns.add(ChatTurn.user(turns.removeLast().text, d));
+    await _send(d);
   }
 
-  Future<void> _send(Drive d) async {
+  Future<void> _send(CopilotContext d) async {
     busy = true;
     error = null;
     notifyListeners();
-    final recent = turns.length > 9 ? turns.sublist(turns.length - 9) : turns;
+    // Leave out other trucks, or an old answer about one could be taken as true of this one.
+    final same = turns.where((t) => t.about.label == d.label).toList();
+    final recent = same.length > 9 ? same.sublist(same.length - 9) : same;
     try {
-      final reply = await _api.ask(
-        [
-          for (final t in recent)
-            {
-              'role': t.fromUser ? 'user' : 'assistant',
-              'content': t.text.length > 1200 ? t.text.substring(0, 1200) : t.text,
-            },
-        ],
-        d.scenario,
-        d.seed,
-        _drive.t,
-      );
-      turns.add(ChatTurn.answer(reply));
+      final reply = await _api.ask([
+        for (final t in recent)
+          {
+            'role': t.fromUser ? 'user' : 'assistant',
+            'content': t.text.length > 1200 ? t.text.substring(0, 1200) : t.text,
+          },
+      ], d.request);
+      turns.add(ChatTurn.answer(reply, d));
     } on ApiException catch (e) {
       error = e.message;
     }
@@ -154,7 +180,7 @@ class _CopilotPanelState extends State<CopilotPanel> {
                 children: [
                   if (c.turns.isEmpty) ...[
                     Text(
-                      'Ask about this truck, a real trip or official recalls. Every number in an '
+                      'Ask about the truck on screen, a real trip or official recalls. Every number in an '
                       'answer is checked against its source.',
                       style: text.bodyMedium!.copyWith(color: p.inkSoft),
                     ),
@@ -181,10 +207,11 @@ class _CopilotPanelState extends State<CopilotPanel> {
                   if (c.error != null) ...[
                     Text(c.error!, style: TextStyle(color: p.critical)),
                     const SizedBox(height: 8),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: OutlinedButton(onPressed: c.retry, child: const Text('Try again')),
-                    ),
+                    if (c.turns.isNotEmpty)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: OutlinedButton(onPressed: c.retry, child: const Text('Try again')),
+                      ),
                   ],
                 ],
               ),
@@ -231,10 +258,20 @@ class _Turn extends StatelessWidget {
           margin: const EdgeInsets.only(left: 36, top: 8, bottom: 12),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           decoration: BoxDecoration(color: p.line, borderRadius: BorderRadius.circular(10)),
-          child: Text(turn.text),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(turn.text),
+              Text(
+                '${turn.about.label} at ${clock(turn.about.at)}',
+                style: TextStyle(fontSize: 12.5, color: p.inkSoft),
+              ),
+            ],
+          ),
         ),
       );
     }
+    final newer = turn.about.alertSince();
     final sources = {for (final t in r.tools) _toolNames[t] ?? t}.join(', ');
     final (icon, color, note) = switch (r) {
       _ when r.model == null => (
@@ -274,6 +311,30 @@ class _Turn extends StatelessWidget {
               ),
             ],
           ),
+          if (newer != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Semantics(
+                liveRegion: true,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(severityIcon(newer.severity), size: 16, color: p.severity(newer.severity)),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        'Out of date. New alert at ${clock(newer.t)}: ${newer.title}.',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          height: 1.35,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
         ],
       ),
     );

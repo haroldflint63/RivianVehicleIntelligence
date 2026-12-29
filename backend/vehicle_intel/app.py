@@ -1,5 +1,6 @@
 """HTTP API. Stateless: any instance can answer any request."""
 
+import asyncio
 import json
 import logging
 import os
@@ -10,15 +11,17 @@ from contextlib import asynccontextmanager
 from dataclasses import asdict
 from functools import lru_cache
 from typing import Annotated, Any, Literal
+from urllib.parse import urlsplit
 
 import httpx
-from fastapi import FastAPI, HTTPException, Path, Query, Request, Response
+from fastapi import FastAPI, HTTPException, Path, Query, Request, Response, WebSocket
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StringConstraints
 
 from .copilot import Copilot
 from .detectors import c_to_f
 from .drive import run_drive
+from .live import LIVE_SECONDS, MAX_LIVE, TRUCKS, InjectionIn, serve_live, truck_drive
 from .physics import MPS_PER_MPH
 from .providers import NotFoundError, Place, Providers, UpstreamError
 from .simulator import SCENARIOS
@@ -51,7 +54,13 @@ class RateLimiter:
         return True
 
 
-LIMITS = {"/api/copilot": 8, "/api/trip": 15, "/api/places": 60, "/api/recalls": 30}
+LIMITS = {
+    "/api/live": 20,
+    "/api/copilot": 8,
+    "/api/trip": 15,
+    "/api/places": 60,
+    "/api/recalls": 30,
+}
 
 
 @asynccontextmanager
@@ -74,6 +83,7 @@ app = FastAPI(
     "recalls and a grounded copilot. Independent project, not affiliated with Rivian.",
 )
 app.state.limiter = RateLimiter()
+app.state.live_count = 0
 
 
 @app.middleware("http")
@@ -125,7 +135,10 @@ class CopilotIn(BaseModel):
     messages: list[Message] = Field(min_length=1, max_length=12)
     scenario: str = "normal"
     seed: int = Field(1, ge=0, le=1_000_000)
-    t: int = Field(0, ge=0, le=719)
+    t: int = Field(0, ge=0, le=LIVE_SECONDS - 1)
+    # Set when asking about a truck in the live fleet instead of a recorded drive.
+    truck: int | None = Field(None, ge=0, lt=len(TRUCKS))
+    injections: list[InjectionIn] = Field(default_factory=list, max_length=len(TRUCKS))
 
 
 @app.get("/api/health")
@@ -196,6 +209,29 @@ def drive(scenario: str, seed: Annotated[int, Path(ge=0, le=1_000_000)]) -> Resp
     )
 
 
+@app.websocket("/api/live")
+async def live(ws: WebSocket) -> None:
+    """Streams the live fleet. The message format is described in docs/live-protocol.md."""
+    origin = ws.headers.get("origin")
+    hosts = {ws.headers.get("host"), ws.headers.get("x-forwarded-host")}
+    who = ws.headers.get("x-real-ip") or (ws.client.host if ws.client else "?")
+    # Refusing before accept() answers the handshake with HTTP 403.
+    if origin and urlsplit(origin).netloc not in hosts:
+        await ws.close(1008)
+        return
+    limiter: RateLimiter = ws.app.state.limiter
+    if ws.app.state.live_count >= MAX_LIVE or not limiter.allow(
+        f"{who}:/api/live", LIMITS["/api/live"]
+    ):
+        await ws.close(1013)
+        return
+    ws.app.state.live_count += 1
+    try:
+        await serve_live(ws)
+    finally:
+        ws.app.state.live_count -= 1
+
+
 @app.get("/api/benchmark")
 def benchmark() -> Response:
     """Detector scores, written by scripts/benchmark.py."""
@@ -257,7 +293,11 @@ async def copilot(request: Request, body: CopilotIn) -> dict[str, Any]:
         raise HTTPException(404, "No such scenario.")
     if body.messages[-1].role != "user":
         raise HTTPException(422, "The last message must be from the user.")
+    if body.truck is None:
+        drive = await asyncio.to_thread(run_drive, body.scenario, body.seed)
+    else:
+        drive = await asyncio.to_thread(truck_drive, body.truck, body.injections, body.t)
     answer = await request.app.state.copilot.ask(
-        [m.model_dump() for m in body.messages], body.scenario, body.seed, body.t
+        [m.model_dump() for m in body.messages], drive, body.t
     )
     return asdict(answer)
