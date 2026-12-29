@@ -74,6 +74,11 @@ class LiveController extends ChangeNotifier {
   int selected = 0;
   int t = 0;
   int? latencyMs;
+
+  /// Round trips measured on this device, newest last, and frames received.
+  final List<int> pings = [];
+  int frames = 0;
+  DateTime? since;
   int reconnects = 0;
 
   WebSocketChannel? _channel;
@@ -210,6 +215,8 @@ class LiveController extends ChangeNotifier {
         _ping = Timer.periodic(const Duration(seconds: 5), (_) => _sendPing());
         _sendPing();
       case 'frame':
+        frames++;
+        since ??= DateTime.now();
         _frame(m);
       case 'injected':
         final x = trucks[m['truck'] as int];
@@ -221,7 +228,11 @@ class LiveController extends ChangeNotifier {
       case 'rejected':
         trucks[m['truck'] as int].requested = false;
       case 'pong':
-        if (m['id'] == _pingId) latencyMs = _pingClock.elapsedMilliseconds;
+        if (m['id'] == _pingId) {
+          latencyMs = _pingClock.elapsedMilliseconds;
+          pings.add(latencyMs!);
+          if (pings.length > 200) pings.removeAt(0);
+        }
       case 'handover':
         // The server is about to close a healthy connection. Move over straight away.
         _open();

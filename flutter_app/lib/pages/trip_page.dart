@@ -8,6 +8,7 @@ import '../api.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/line_chart.dart';
+import '../widgets/place_field.dart';
 
 String _pct(double v) => '${(v * 100).round()}%';
 String _hours(int minutes) =>
@@ -85,8 +86,8 @@ class _TripPageState extends State<TripPage> {
               runSpacing: 14,
               crossAxisAlignment: WrapCrossAlignment.end,
               children: [
-                _PlaceField(widget.api, 'From', _from, field, (p) => _from = p),
-                _PlaceField(widget.api, 'To', _to, field, (p) => _to = p),
+                PlaceField(widget.api, 'From', _from, field, (p) => _from = p),
+                PlaceField(widget.api, 'To', _to, field, (p) => _to = p),
                 SizedBox(
                   width: field == 230 ? 180 : field,
                   child: Column(
@@ -143,69 +144,7 @@ class _TripPageState extends State<TripPage> {
   );
 }
 
-class _PlaceField extends StatelessWidget {
-  const _PlaceField(this.api, this.label, this.initial, this.width, this.onPicked);
-  final double width;
-  final Api api;
-  final String label;
-  final Place? initial;
-  final ValueChanged<Place?> onPicked;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = Palette.of(context);
-    var latest = '';
-    return SizedBox(
-      width: width,
-      child: Autocomplete<Place>(
-        initialValue: TextEditingValue(text: initial?.label ?? ''),
-        optionsBuilder: (value) async {
-          final q = latest = value.text.trim();
-          if (q.length < 2) return const [];
-          await Future<void>.delayed(const Duration(milliseconds: 300));
-          if (q != latest) return const [];
-          try {
-            return await api.places(q);
-          } on ApiException {
-            return const [];
-          }
-        },
-        onSelected: onPicked,
-        fieldViewBuilder:
-            (context, text, focus, submit) => TextField(
-              controller: text,
-              focusNode: focus,
-              decoration: InputDecoration(labelText: label, hintText: 'City'),
-              // Typing invalidates the earlier pick until a suggestion is chosen.
-              onChanged: (_) => onPicked(null),
-              onSubmitted: (_) => submit(),
-            ),
-        optionsViewBuilder:
-            (context, pick, options) => Align(
-              alignment: Alignment.topLeft,
-              child: Material(
-                color: p.card,
-                elevation: 6,
-                borderRadius: BorderRadius.circular(8),
-                child: SizedBox(
-                  width: width,
-                  child: ListView(
-                    shrinkWrap: true,
-                    padding: EdgeInsets.zero,
-                    children: [
-                      for (final o in options)
-                        ListTile(dense: true, title: Text(o.label), onTap: () => pick(o)),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-      ),
-    );
-  }
-}
-
-/// Four ways to make the same trip, then the details of the chosen one.
+/// Several ways to make the same trip, then the details of the chosen one.
 class _Options extends StatefulWidget {
   const _Options(this.trip, {super.key});
   final Trip trip;
@@ -265,6 +204,13 @@ class _OptionsState extends State<_Options> {
                                 : 'Needs more charge',
                             style: text.bodySmall,
                           ),
+                          if (o.signal.known)
+                            Text(
+                              o.signal.offlineMinutes == 0
+                                  ? 'Likely connected throughout'
+                                  : 'About ${o.signal.offlineMinutes} min offline',
+                              style: text.bodySmall!.copyWith(color: p.inkSoft),
+                            ),
                         ],
                       ),
                     ),
@@ -331,9 +277,17 @@ class _Result extends StatelessWidget {
                         'with more charge, or choose a closer stop.',
                 style: text.bodyLarge,
               ),
+              if (t.why.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(
+                  'How this option was chosen: ${t.why}',
+                  style: text.bodySmall!.copyWith(color: p.inkSoft),
+                ),
+              ],
             ],
           ),
         ),
+        _Conditions(trip),
         const SizedBox(height: 12),
         Columns(
           minWidth: 150,
@@ -391,6 +345,7 @@ class _Result extends StatelessWidget {
               Panel(child: _Drivers(t)),
           ],
         ),
+        if (t.signal.known) ...[const SectionTitle('Staying connected'), _Signal(t.signal)],
         if (t.stops.isNotEmpty) ...[
           const SectionTitle('Charging stops'),
           Panel(
@@ -451,6 +406,194 @@ class _Result extends StatelessWidget {
       ],
     );
   }
+}
+
+/// Weather alerts and closures on the road, or an honest note that they could not be checked.
+class _Conditions extends StatelessWidget {
+  const _Conditions(this.trip);
+  final Trip trip;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final text = Theme.of(context).textTheme;
+    final c = trip.conditions;
+    if (c.isEmpty) return const SizedBox();
+    final alerts = ((c['alerts'] as List?) ?? const []).cast<Json>();
+    final closures = c['closures'] as Json?;
+    final items = ((closures?['items'] as List?) ?? const []).cast<Json>();
+    Widget row(IconData icon, Color color, String title, String detail) => Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 18, color: color),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text.rich(
+              TextSpan(
+                text: title,
+                style: const TextStyle(fontWeight: FontWeight.w600),
+                children: [
+                  TextSpan(
+                    text: detail.isEmpty ? '' : '. $detail',
+                    style: const TextStyle(fontWeight: FontWeight.w400),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Panel(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(child: Text('On the road now', style: text.titleMedium)),
+                const SourceChip(
+                  'Live',
+                  real: true,
+                  tip: 'US National Weather Service and Caltrans, checked for this trip.',
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            for (final a in alerts.take(4))
+              row(
+                Icons.thunderstorm_outlined,
+                a['severity'] == 'Extreme' || a['severity'] == 'Severe' ? p.critical : p.warning,
+                '${a['event']}',
+                '${a['area'] ?? ''}',
+              ),
+            if (alerts.isEmpty)
+              c['alerts_source'] == 'live'
+                  ? row(Icons.check_circle_outline, p.good, 'No weather alerts on the route', '')
+                  : row(
+                    Icons.help_outline,
+                    p.inkSoft,
+                    'Weather alerts could not be checked',
+                    'The weather service did not answer.',
+                  ),
+            for (final x in items.take(4))
+              row(
+                Icons.construction,
+                x['full'] == true ? p.critical : p.warning,
+                '${x['route']}${x['full'] == true ? ' closed' : ': lanes closed'}',
+                '${x['work']}, near ${x['near']}',
+              ),
+            if (items.isEmpty)
+              c['closures_source'] != 'live'
+                  ? row(
+                    Icons.help_outline,
+                    p.inkSoft,
+                    'Closures could not be checked',
+                    'Caltrans did not answer.',
+                  )
+                  : closures == null
+                  ? row(
+                    Icons.help_outline,
+                    p.inkSoft,
+                    'Closures not checked',
+                    'Only California publishes them in a form used here.',
+                  )
+                  : row(
+                    Icons.check_circle_outline,
+                    p.good,
+                    'No closures reported on the route',
+                    '',
+                  ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Signal extends StatelessWidget {
+  const _Signal(this.s);
+  final TripSignal s;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final text = Theme.of(context).textTheme;
+    return Panel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  s.offlineMinutes == 0
+                      ? 'Probably connected the whole way'
+                      : 'Probably offline for about ${s.offlineMinutes} min',
+                  style: text.titleMedium,
+                ),
+              ),
+              const SourceChip(
+                'Estimate',
+                tip:
+                    'Cellular is guessed from hills and the distance to towns with fast chargers, '
+                    'because no carrier publishes free coverage data. Satellite view is calculated '
+                    'from orbits and says nothing about service.',
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            height: 34,
+            child: CustomPaint(painter: _SignalStrip(s.zones, p), size: Size.infinite),
+          ),
+          const SizedBox(height: 4),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text('Start', style: TextStyle(fontSize: 13, color: p.inkSoft)),
+              Text('Arrival', style: TextStyle(fontSize: 13, color: p.inkSoft)),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Top: cellular, weak for about ${s.weakMinutes} min. Bottom: a satellite above 25° for '
+            '${_pct(s.satelliteShare)} of the drive.',
+            style: text.bodySmall!.copyWith(color: p.inkSoft),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SignalStrip extends CustomPainter {
+  _SignalStrip(this.zones, this.p);
+  final List<SignalZone> zones;
+  final Palette p;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (zones.isEmpty) return;
+    final w = size.width / zones.length;
+    for (final (i, z) in zones.indexed) {
+      canvas
+        ..drawRect(
+          Rect.fromLTWH(i * w, 0, w + 0.5, 15),
+          Paint()..color = p.expected.withValues(alpha: 0.12 + 0.88 * z.cellular.clamp(0, 1)),
+        )
+        ..drawRect(
+          Rect.fromLTWH(i * w, 19, w + 0.5, 15),
+          Paint()..color = z.satellites > 0 ? p.satellite : p.line,
+        );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_SignalStrip old) => old.zones != zones || old.p != p;
 }
 
 class _Number extends StatelessWidget {

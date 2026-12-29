@@ -256,7 +256,7 @@ class ConstellationSource:
                 log.warning("satellite elements: %s", type(exc).__name__)
         if self._held:  # old elements beat much older ones
             return Constellation(self._held.satellites, "cached", self._held.fetched_at)
-        return Constellation(snapshot(), "snapshot", SNAPSHOT_TAKEN.timestamp())
+        return saved_constellation()
 
     async def _from_celestrak(self) -> str:
         r = await self._http.get(CELESTRAK_URL, params={"GROUP": GROUP, "FORMAT": "csv"})
@@ -473,6 +473,10 @@ def _gap(g: tuple[float, float]) -> dict[str, Any]:
 def _iso(unix: float) -> str:
     at = datetime.fromtimestamp(unix, UTC) + timedelta(milliseconds=500)
     return at.replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def saved_constellation() -> Constellation:
+    return Constellation(snapshot(), "snapshot", SNAPSHOT_TAKEN.timestamp())
 
 
 def elements_payload(group: Constellation, now: float) -> str:

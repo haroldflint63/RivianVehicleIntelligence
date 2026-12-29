@@ -19,6 +19,7 @@ class Palette extends ThemeExtension<Palette> {
     required this.primary,
     required this.accent,
     required this.shadow,
+    required this.satellite,
   });
 
   final Color page, card, line, ink, inkSoft;
@@ -34,6 +35,9 @@ class Palette extends ThemeExtension<Palette> {
   /// Filled buttons (with white text) and highlights.
   final Color primary, accent;
   final Color shadow;
+
+  /// Anything carried by, or about, a satellite.
+  final Color satellite;
 
   static const dark = Palette(
     page: Color(0xFF101418),
@@ -51,6 +55,7 @@ class Palette extends ThemeExtension<Palette> {
     primary: Color(0xFF267A65),
     accent: Color(0xFFFFB800),
     shadow: Color(0x33000000),
+    satellite: Color(0xFF22C3DC),
   );
 
   static const light = Palette(
@@ -69,6 +74,7 @@ class Palette extends ThemeExtension<Palette> {
     primary: Color(0xFF1F6B58),
     accent: Color(0xFF8A6100),
     shadow: Color(0x12101418),
+    satellite: Color(0xFF0E7490),
   );
 
   static Palette of(BuildContext context) => Theme.of(context).extension<Palette>()!;
@@ -76,6 +82,7 @@ class Palette extends ThemeExtension<Palette> {
   Color severity(String s) => switch (s) {
     'critical' => critical,
     'warning' => warning,
+    'good' => good,
     _ => inkSoft,
   };
 
@@ -89,6 +96,7 @@ class Palette extends ThemeExtension<Palette> {
 IconData severityIcon(String s) => switch (s) {
   'critical' => Icons.error_outline,
   'warning' => Icons.warning_amber_rounded,
+  'good' => Icons.check_circle_outline,
   _ => Icons.info_outline,
 };
 

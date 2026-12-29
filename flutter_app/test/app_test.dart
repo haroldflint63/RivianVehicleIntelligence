@@ -20,6 +20,34 @@ Object _fixture(String name) =>
 
 final _drive = _fixture('drive');
 
+const _elements = {
+  'csv': '',
+  'freshness': {'source': 'snapshot', 'median_age_hours': 30.0},
+};
+const _outlook = {
+  'start': '2026-12-28T18:00:00Z',
+  'hours': 3.0,
+  'min_elevation': 25.0,
+  'tracked': 451,
+  'at_operating_altitude': 387,
+  'covered_share': 0.95,
+  'next_gap': {'start': '2026-12-28T18:30:00Z', 'end': '2026-12-28T18:39:00Z', 'seconds': 540},
+  'gaps': [
+    {'start': '2026-12-28T18:30:00Z', 'end': '2026-12-28T18:39:00Z', 'seconds': 540},
+  ],
+  'passes': [
+    {
+      'name': 'KUIPER-00043',
+      'norad_id': 60001,
+      'rise': '2026-12-28T18:05:00Z',
+      'peak': '2026-12-28T18:08:00Z',
+      'set': '2026-12-28T18:11:00Z',
+      'peak_elevation': 71.0,
+      'starts_before': false,
+    },
+  ],
+};
+
 http.Response _json(Object body, [int status = 200]) =>
     http.Response(jsonEncode(body), status, headers: {'content-type': 'application/json'});
 
@@ -40,6 +68,13 @@ Api _api({Map<String, http.Response Function(http.Request)> routes = const {}}) 
     if (r.url.path.endsWith('/chart')) return _json(_fixture('chart'));
     if (r.url.path.endsWith('/models')) return _json(_fixture('models'));
     if (r.url.path.endsWith('/benchmark')) return _json(_fixture('benchmark'));
+    if (r.url.path.endsWith('/missions')) return _json(_fixture('missions'));
+    if (r.url.path.contains('/missions/')) return _json(_fixture('mission'));
+    if (r.url.path.endsWith('/fleet/network')) return _json(_fixture('fleet_network'));
+    if (r.url.path.endsWith('/connectivity/report')) return _json(_fixture('connectivity'));
+    if (r.url.path.endsWith('/elements')) return _json(_elements);
+    if (r.url.path.endsWith('/outlook')) return _json(_outlook);
+    if (r.url.path.endsWith('/health')) return _json({'ok': true});
     if (r.url.path.endsWith('/telemetry')) {
       return _json({...(_drive as Json), 'scenario': 'upload', 'name': 'Uploaded drive'});
     }
@@ -444,5 +479,47 @@ void main() {
     c.seek(100);
     expect(c.alert, isNull);
     c.dispose();
+  });
+
+  for (final size in const [Size(1400, 1000), Size(390, 844)]) {
+    for (final (page, text) in const [
+      ('/satellites', 'Next passes'),
+      ('/demo', 'A truck sets off'),
+      ('/lab', 'Result of the whole run'),
+      ('/network', 'Every truck, minute by minute'),
+      ('/connectivity', 'Predicting a lost connection'),
+    ]) {
+      testWidgets('$page fits a ${size.width.round()} px wide window', (tester) async {
+        await _open(tester, _api(), size: size, page: page);
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.textContaining(text, skipOffstage: false), findsWidgets);
+        expect(tester.takeException(), isNull);
+        await _close(tester);
+        await tester.pump(const Duration(seconds: 1));
+      });
+    }
+  }
+
+  testWidgets('the overview starts the engineering demo', (tester) async {
+    await _open(tester, _api(), page: '/overview');
+    await tester.tap(find.text('Run Engineering Demo'));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    for (var i = 0; i < 25; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.text('Amazon Leo satellites identified'), findsWidgets);
+    expect(find.byTooltip('Pause'), findsOneWidget);
+    await _close(tester);
+  });
+
+  testWidgets('a pass shows its times and the gap is called predicted', (tester) async {
+    await _open(tester, _api(), page: '/satellites', size: const Size(1400, 2400));
+    expect(find.text('KUIPER-00043'), findsOneWidget);
+    expect(find.textContaining('1 predicted gap'), findsOneWidget);
+    expect(find.textContaining('In view is not the same as in service'), findsOneWidget);
+    await _close(tester);
   });
 }

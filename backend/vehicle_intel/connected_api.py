@@ -22,7 +22,13 @@ from .mission import (
 )
 from .network import FAULT_NAMES, LINKS, SIGNAL_FEATURES, NetworkFault, Policy
 from .outage import outage_report
-from .satellites import DEFAULT_MIN_ELEVATION, REFRESH_S, elements_payload, outlook
+from .satellites import (
+    DEFAULT_MIN_ELEVATION,
+    REFRESH_S,
+    elements_payload,
+    outlook,
+    saved_constellation,
+)
 from .simulator import Fault
 from .trip import DATA
 
@@ -42,12 +48,15 @@ def _json(data: Any, headers: dict[str, str]) -> Response:
 
 
 @router.get("/api/satellites/elements")
-async def satellite_elements(request: Request) -> Response:
+async def satellite_elements(request: Request, saved: bool = False) -> Response:
     """Orbital elements for the whole constellation, for drawing it in the browser.
 
     The only route that goes to CelesTrak. The CDN keeps the answer for as long as CelesTrak
     keeps its own, so all visitors together cause about one download per published update.
+    With `saved`, the elements kept in the repository, which missions use so they never change.
     """
+    if saved:
+        return _json(elements_payload(saved_constellation(), time.time()), REPLAY)
     group = await request.app.state.constellation.get(direct=True)
     keep = 600 if group.source == "snapshot" else REFRESH_S
     return _json(

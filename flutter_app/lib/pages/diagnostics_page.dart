@@ -26,6 +26,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
     'motor_cooling': 'cooling',
     'motor_temp_sensor': 'front_motor',
     'pack_resistance': 'battery',
+    'pack_overheat': 'battery',
   };
   static const _tires = {
     'front left': 'tire_fl',

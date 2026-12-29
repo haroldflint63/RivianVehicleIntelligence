@@ -9,6 +9,7 @@ Satellite positions are calculated from the saved orbital elements at a fixed da
 """
 
 import heapq
+import json
 import math
 import random
 from dataclasses import asdict, dataclass, field, replace
@@ -43,7 +44,7 @@ from .outage import cellular_risk
 from .physics import M_PER_MI, MPS_PER_MPH
 from .satellites import DEFAULT_MIN_ELEVATION, Observer, passes, snapshot
 from .simulator import Fault, Injection
-from .trip import haversine_m, load_stations
+from .trip import DATA, haversine_m, load_stations
 
 WARMUP_S = 240  # the detectors learn the truck before the mission starts
 EPOCH = datetime(2026, 12, 28, 18, tzinfo=UTC).timestamp()
@@ -658,6 +659,8 @@ def play(mission: Mission, seed: int, policy: Policy | None = None) -> dict[str,
         "speedup": mission.speedup,
         "epoch": EPOCH + mission.epoch_offset_s + (seed % 97) * 60,
         "min_elevation": mission.min_elevation,
+        "base": mission.id.removesuffix("-custom"),
+        "rain": mission.rain,
         "policy": asdict(policy),
         "faults": [asdict(f) for f in mission.network_faults],
         "vehicle_fault": asdict(mission.vehicle_fault) if mission.vehicle_fault else None,
@@ -698,6 +701,7 @@ def cached_mission(mission_id: str, seed: int) -> dict[str, Any]:
 # Which mission each truck in the fleet view is driving. Seeds differ, so no two are alike.
 FLEET = ("broker", "yosemite", "weather", "mountain", "weather", "handoff",
          "yosemite", "broker", "handoff", "mountain", "recovery", "broker")  # fmt: skip
+FLEET_RUNS = DATA.with_name("fleet_network.json")
 FLEET_EVENTS: dict[str, tuple[str, tuple[NetworkFault, ...]]] = {
     "none": ("Normal day", ()),
     "broker": ("Message broker down for 2 minutes", (NetworkFault("broker_disconnect", 200, 120),)),
@@ -706,8 +710,18 @@ FLEET_EVENTS: dict[str, tuple[str, tuple[NetworkFault, ...]]] = {
 }
 
 
-@lru_cache(maxsize=8)
+@lru_cache(maxsize=1)
+def _fleet_runs() -> dict[str, Any]:
+    return dict(json.loads(FLEET_RUNS.read_text()))
+
+
 def fleet_network(event: str) -> dict[str, Any]:
+    """Worked out ahead of time by scripts/fleet_runs.py, because twelve drives take seconds and
+    never change. A test runs them again and compares."""
+    return dict(_fleet_runs()[event])
+
+
+def run_fleet(event: str) -> dict[str, Any]:
     """Every truck's connection through the same event. Vehicle faults are left out here."""
     title, faults = FLEET_EVENTS[event]
     trucks = []

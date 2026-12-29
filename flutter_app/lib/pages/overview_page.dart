@@ -14,11 +14,19 @@ import '../widgets/playback.dart';
 
 /// The whole truck at a glance. Every card opens the page with the detail behind it.
 class OverviewPage extends StatefulWidget {
-  const OverviewPage(this.controller, this.api, {super.key, required this.go, required this.ask});
+  const OverviewPage(
+    this.controller,
+    this.api, {
+    super.key,
+    required this.go,
+    required this.ask,
+    required this.runDemo,
+  });
   final DriveController controller;
   final Api api;
   final void Function(String page) go;
   final void Function(String question) ask;
+  final VoidCallback runDemo;
 
   @override
   State<OverviewPage> createState() => _OverviewPageState();
@@ -32,6 +40,11 @@ class _OverviewPageState extends State<OverviewPage> {
     controller: widget.controller,
     title: 'Overview',
     lead: 'Pick a drive and watch the truck work out what is wrong, often before the alarm.',
+    action: FilledButton.icon(
+      onPressed: widget.runDemo,
+      icon: const Icon(Icons.play_arrow, size: 20),
+      label: const Text('Run Engineering Demo'),
+    ),
     builder: (context, d) {
       final c = widget.controller;
       final state = TwinState(d, c.t);
@@ -44,7 +57,7 @@ class _OverviewPageState extends State<OverviewPage> {
               child: TwinView(
                 state: state,
                 selected: _part,
-                height: box.maxWidth < 760 ? 240 : 420,
+                height: box.maxWidth < 760 ? 220 : 420,
                 onSelect: (id) => setState(() => _part = id),
               ),
             );
@@ -64,7 +77,7 @@ class _OverviewPageState extends State<OverviewPage> {
             if (box.maxWidth < 760) {
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [side, const SizedBox(height: 16), twin],
+                children: [twin, const SizedBox(height: 16), side],
               );
             }
             return Row(

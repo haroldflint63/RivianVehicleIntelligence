@@ -10,7 +10,15 @@ from fastapi.testclient import TestClient
 from vehicle_intel import mission as missions
 from vehicle_intel.app import RateLimiter, app
 from vehicle_intel.delivery import Backoff, Inbox, Outbox, Priority, Shadow, VersionConflictError
-from vehicle_intel.mission import MISSIONS, build_world, play, run_network, summarise
+from vehicle_intel.mission import (
+    MISSIONS,
+    build_world,
+    fleet_network,
+    play,
+    run_fleet,
+    run_network,
+    summarise,
+)
 from vehicle_intel.network import (
     DOWN,
     ConnectionManager,
@@ -305,6 +313,17 @@ def test_mission_routes(client):
     body["network_faults"] = body["network_faults"] * 9
     assert client.post("/api/missions/run", json=body).status_code == 422
     assert client.post("/api/missions/run", json={"base": "x"}).status_code == 404
+
+
+def test_saved_fleet_runs_match_the_code():
+    """Fails after a change to the network code until scripts/fleet_runs.py is run again."""
+    assert fleet_network("broker") == json.loads(json.dumps(run_fleet("broker")))
+
+
+def test_saved_orbits_are_the_ones_missions_use(client):
+    r = client.get("/api/satellites/elements", params={"saved": True}).json()
+    assert r["freshness"]["source"] == "snapshot"
+    assert "KUIPER" in r["csv"]
 
 
 def test_fleet_and_report_routes(client):

@@ -18,6 +18,21 @@ void Function() listen(void Function(String) onText, void Function(String) onEnd
 void speak(String text) {}
 void quiet() {}
 
+abstract class GlobeHandle {
+  void load(String csv);
+  void update(String json);
+  void zoom(double factor);
+  void reset();
+}
+
+/// Null means there is no browser to draw in.
+Widget? globeWidget({
+  required String options,
+  required void Function(GlobeHandle?) onReady,
+  required void Function(int) onSelect,
+  required void Function(String) onReport,
+}) => null;
+
 abstract class TwinHandle {
   void update(String json);
   void zoom(double factor);

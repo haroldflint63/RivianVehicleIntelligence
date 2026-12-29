@@ -18,6 +18,7 @@ const _faultNames = {
   'motor_temp_sensor': 'a faulty motor temperature sensor',
   'tire_leak': 'a slow tire leak',
   'pack_resistance': 'rising battery resistance',
+  'pack_overheat': 'an overheating battery pack',
 };
 
 class DrivePage extends StatelessWidget {

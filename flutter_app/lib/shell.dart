@@ -7,26 +7,46 @@ import 'api.dart';
 import 'copilot_panel.dart';
 import 'drive_controller.dart';
 import 'live_controller.dart';
+import 'mission.dart';
 import 'pages/analytics_page.dart';
+import 'pages/connectivity_page.dart';
+import 'pages/demo_page.dart';
 import 'pages/diagnostics_page.dart';
 import 'pages/drive_page.dart';
+import 'pages/lab_page.dart';
 import 'pages/live_page.dart';
 import 'pages/maintenance_page.dart';
 import 'pages/models_page.dart';
+import 'pages/network_page.dart';
 import 'pages/overview_page.dart';
 import 'pages/reliability_page.dart';
+import 'pages/satellites_page.dart';
 import 'pages/settings_page.dart';
 import 'pages/trip_page.dart';
 import 'settings.dart';
 import 'theme.dart';
 
 class _Page {
-  const _Page(this.id, this.label, this.icon, {this.usesDrive = false, this.words = const []});
+  const _Page(
+    this.id,
+    this.label,
+    this.icon, {
+    this.group,
+    this.usesDrive = false,
+    this.usesLive = false,
+    this.words = const [],
+  });
   final String id, label;
+
+  /// Heading above this page in the menu. Set on the first page of each group.
+  final String? group;
   final IconData icon;
 
   /// The replayed drive keeps moving while this page is open.
   final bool usesDrive;
+
+  /// The live stream stays connected while this page is open.
+  final bool usesLive;
 
   /// What someone might call this page out loud.
   final List<String> words;
@@ -37,10 +57,10 @@ const _pages = [
     'overview',
     'Overview',
     Icons.dashboard_outlined,
+    group: 'Vehicle',
     usesDrive: true,
     words: ['overview', 'home'],
   ),
-  _Page('live', 'Live fleet', Icons.podcasts_outlined, words: ['live fleet', 'fleet']),
   _Page('drive', 'Live drive', Icons.speed_outlined, usesDrive: true, words: ['drive']),
   _Page(
     'diagnostics',
@@ -58,17 +78,57 @@ const _pages = [
   ),
   _Page('trip', 'Trip planner', Icons.route_outlined, words: ['trip planner', 'trip']),
   _Page(
-    'reliability',
-    'Reliability',
-    Icons.assignment_late_outlined,
-    words: ['reliability', 'recalls', 'complaints'],
+    'live',
+    'Live fleet',
+    Icons.podcasts_outlined,
+    group: 'Fleet and network',
+    usesLive: true,
+    words: ['live fleet', 'fleet'],
   ),
-  _Page('analytics', 'Analytics', Icons.query_stats, words: ['analytics']),
+  _Page(
+    'satellites',
+    'Satellite Intelligence',
+    Icons.satellite_alt_outlined,
+    words: ['satellite intelligence', 'satellites', 'globe'],
+  ),
+  _Page(
+    'network',
+    'Network Operations',
+    Icons.hub_outlined,
+    words: ['network operations', 'network'],
+  ),
+  _Page(
+    'connectivity',
+    'Connectivity Analytics',
+    Icons.network_check,
+    usesLive: true,
+    words: ['connectivity analytics', 'connectivity'],
+  ),
+  _Page(
+    'demo',
+    'Engineering demo',
+    Icons.play_circle_outline,
+    group: 'Try it',
+    words: ['engineering demo', 'demo'],
+  ),
+  _Page(
+    'lab',
+    'Simulation Lab',
+    Icons.science_outlined,
+    words: ['simulation lab', 'lab', 'simulation'],
+  ),
+  _Page('analytics', 'Analytics', Icons.query_stats, group: 'Evidence', words: ['analytics']),
   _Page(
     'models',
     'Model performance',
     Icons.fact_check_outlined,
     words: ['model performance', 'models'],
+  ),
+  _Page(
+    'reliability',
+    'Reliability',
+    Icons.assignment_late_outlined,
+    words: ['reliability', 'recalls', 'complaints'],
   ),
   _Page('settings', 'Settings', Icons.settings_outlined, words: ['settings']),
 ];
@@ -109,6 +169,8 @@ class _ShellState extends State<Shell> {
   late final AppLifecycleListener _lifecycle;
   bool _shown = true;
   late final DriveController _drive = DriveController(widget.api);
+  late final MissionController _demo = MissionController(widget.api, 'demo');
+  late final MissionController _lab = MissionController(widget.api, 'yosemite');
   late final CopilotController _copilot = CopilotController(widget.api, _context, widget.settings);
   late String _page;
   late final Set<String> _opened;
@@ -127,17 +189,17 @@ class _ShellState extends State<Shell> {
     _lifecycle = AppLifecycleListener(
       onStateChange: (state) {
         _shown = state == AppLifecycleState.resumed || state == AppLifecycleState.inactive;
-        _live.setVisible(_shown && _page == 'live');
+        _live.setVisible(_shown && _current.usesLive);
       },
     );
     _live
       ..addListener(_checkAlerts)
-      ..setVisible(_page == 'live');
+      ..setVisible(_current.usesLive);
     _drive.addListener(_checkAlerts);
     _copilot
       ..blocked =
           (() =>
-              _page != 'live' && (_drive.drive?.uploaded ?? false)
+              _page != 'live' && _mission == null && (_drive.drive?.uploaded ?? false)
                   ? 'The copilot can only read simulated drives, and your file is not kept on the '
                       'server. Choose a simulated drive to ask about it.'
                   : null)
@@ -148,8 +210,22 @@ class _ShellState extends State<Shell> {
       };
   }
 
-  /// What the copilot should talk about: the selected live truck, or the drive being replayed.
+  /// The connected mission on screen, if there is one.
+  MissionController? get _mission {
+    final c = switch (_page) {
+      'demo' => _demo,
+      'lab' => _lab,
+      _ => null,
+    };
+    return c?.mission == null ? null : c;
+  }
+
+  /// What the copilot should talk about: the mission or live truck on screen, or the drive being
+  /// replayed.
   CopilotContext? _context() {
+    if (_mission case final c?) {
+      return CopilotContext(c.mission!.name, c.t, c.request, () => null);
+    }
     final truck = _live.truck;
     if (_page == 'live' && truck != null) {
       final asked = _live.t;
@@ -184,6 +260,8 @@ class _ShellState extends State<Shell> {
   @override
   void dispose() {
     _copilot.dispose();
+    _demo.dispose();
+    _lab.dispose();
     _drive.dispose();
     _lifecycle.dispose();
     _live.dispose();
@@ -195,9 +273,20 @@ class _ShellState extends State<Shell> {
       _page = id;
       _opened.add(id);
     });
-    _live.setVisible(_shown && id == 'live');
+    _live.setVisible(_shown && _current.usesLive);
     _drive.onScreen = _current.usesDrive;
+    _demo.onScreen = id == 'demo';
+    _lab.onScreen = id == 'lab';
     unawaited(SystemNavigator.routeInformationUpdated(uri: Uri(path: '/$id')));
+  }
+
+  void _runDemo() {
+    _go('demo');
+    if (_demo.mission == null) {
+      unawaited(_demo.openPreset(start: true));
+    } else {
+      _demo.restart();
+    }
   }
 
   /// Docked beside the page on a wide screen, over it on a small one.
@@ -244,7 +333,8 @@ class _ShellState extends State<Shell> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  for (final p in _pages)
+                  for (final p in _pages) ...[
+                    if (p.group != null) _GroupTitle(p.group!),
                     if (!_tabs.contains(p.id))
                       _RailItem(
                         p.label,
@@ -255,6 +345,7 @@ class _ShellState extends State<Shell> {
                           _go(p.id);
                         },
                       ),
+                  ],
                 ],
               ),
             ),
@@ -266,12 +357,17 @@ class _ShellState extends State<Shell> {
   static const _tabs = ['overview', 'live', 'diagnostics', 'trip'];
 
   Widget _build(String id) => switch (id) {
-    'overview' => OverviewPage(_drive, widget.api, go: _go, ask: _ask),
+    'overview' => OverviewPage(_drive, widget.api, go: _go, ask: _ask, runDemo: _runDemo),
     'live' => LivePage(_live),
     'drive' => DrivePage(_drive),
     'diagnostics' => DiagnosticsPage(_drive),
     'maintenance' => MaintenancePage(_drive, widget.api),
     'trip' => TripPage(widget.api),
+    'satellites' => SatellitesPage(widget.api),
+    'network' => NetworkPage(widget.api),
+    'connectivity' => ConnectivityPage(widget.api, _live),
+    'demo' => DemoPage(_demo, widget.api, go: _go, ask: _ask),
+    'lab' => LabPage(_lab, ask: _ask),
     'reliability' => ReliabilityPage(widget.api),
     'analytics' => AnalyticsPage(_drive, widget.api, ask: _ask),
     'models' => ModelsPage(widget.api),
@@ -391,7 +487,7 @@ class _Sidebar extends StatelessWidget {
     return AnimatedContainer(
       duration: motion(context, 180),
       curve: Curves.easeOut,
-      width: wide ? 204 : 68,
+      width: wide ? 226 : 68,
       decoration: BoxDecoration(border: Border(right: BorderSide(color: p.line))),
       child: LayoutBuilder(
         builder: (context, box) {
@@ -416,7 +512,13 @@ class _Sidebar extends StatelessWidget {
                                 : Icon(Icons.electric_car, color: p.good),
                       ),
                       const SizedBox(height: 18),
-                      for (final x in _pages)
+                      for (final x in _pages) ...[
+                        if (x.group != null)
+                          labels
+                              ? _GroupTitle(x.group!)
+                              : x.id == _pages.first.id
+                              ? const SizedBox()
+                              : const Divider(height: 17),
                         _RailItem(
                           x.label,
                           x.icon,
@@ -424,6 +526,7 @@ class _Sidebar extends StatelessWidget {
                           labelled: labels,
                           onTap: () => go(x.id),
                         ),
+                      ],
                       if (onAsk != null) ...[
                         const SizedBox(height: 10),
                         if (labels)
@@ -457,7 +560,7 @@ class _Sidebar extends StatelessWidget {
                         Padding(
                           padding: const EdgeInsets.only(left: 10, top: 8),
                           child: Text(
-                            'Simulated vehicle. Independent project, not affiliated with Rivian.',
+                            'Simulated vehicles. Independent project, not affiliated with Rivian or Amazon.',
                             style: TextStyle(fontSize: 12, height: 1.4, color: p.inkSoft),
                           ),
                         ),
@@ -471,6 +574,23 @@ class _Sidebar extends StatelessWidget {
       ),
     );
   }
+}
+
+class _GroupTitle extends StatelessWidget {
+  const _GroupTitle(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(10, 12, 10, 5),
+    child: Align(
+      alignment: Alignment.centerLeft,
+      child: Semantics(
+        header: true,
+        child: Text(text, style: TextStyle(fontSize: 12.5, color: Palette.of(context).inkSoft)),
+      ),
+    ),
+  );
 }
 
 class _Brand extends StatelessWidget {
@@ -505,7 +625,7 @@ class _RailItem extends StatelessWidget {
         borderRadius: BorderRadius.circular(10),
         onTap: onTap,
         child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: labelled ? 10 : 0, vertical: 11),
+          padding: EdgeInsets.symmetric(horizontal: labelled ? 10 : 0, vertical: 9),
           child: Row(
             mainAxisAlignment: labelled ? MainAxisAlignment.start : MainAxisAlignment.center,
             children: [
@@ -530,7 +650,7 @@ class _RailItem extends StatelessWidget {
       ),
     );
     return Padding(
-      padding: const EdgeInsets.only(bottom: 4),
+      padding: const EdgeInsets.only(bottom: 2),
       child: Semantics(
         selected: selected,
         button: true,
