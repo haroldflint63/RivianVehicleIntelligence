@@ -508,16 +508,15 @@ def timeline(world: World, run: Run) -> list[TimelineEvent]:
     if m.vehicle_fault:
         add(m.vehicle_fault.at, "fault", "warning", FAULT_LABELS[m.vehicle_fault.fault],
             "Injected. The detectors are not told.", "scripted")  # fmt: skip
+    warned = {SYSTEMS[system].fault: t for t, system, _ in world.warnings}
     for e in world.events:
         if e.severity != "info":
-            add(e.t, "detection", e.severity, e.title, f"{e.detail} {e.action}", "physics")
-    fired = {e.fault: e.t for e in world.events}
+            first = warned.get(e.fault, e.t)
+            lead = f" The early warning came {e.t - first} s before." if first < e.t else ""
+            add(e.t, "detection", e.severity, e.title, f"{e.detail} {e.action}{lead}", "physics")
     for t, system, p in world.warnings:
-        alarm = fired.get(SYSTEMS[system].fault)
-        lead = f" The physics alarm confirmed it {alarm - t} s later." if alarm else ""
         add(t, "prediction", "warning", f"{SYSTEMS[system].name}: {p:.0%} chance of an alarm",
-            f"Early warning from the 60-second model. Not a confirmed fault.{lead}",
-            "model")  # fmt: skip
+            "Early warning from the 60-second model. Not a confirmed fault.", "model")  # fmt: skip
 
     for t, d in run.decisions:
         if d.kind == "prepare":
@@ -605,6 +604,32 @@ def charger_event(world: World, run: Run) -> list[TimelineEvent]:
     return out
 
 
+def explain_mission(events: list[TimelineEvent], result: dict[str, Any]) -> str:
+    """What happened, in a few sentences, from the results alone. No language model."""
+    out = []
+    moves = [e for e in events if e.kind == "failover"]
+    if moves:
+        first = moves[0]
+        out.append(f"At {first.t} s the truck moved from {first.title}. {first.detail}")
+    if alarm := next((e for e in events if e.kind == "detection"), None):
+        out.append(f"At {alarm.t} s the truck reported: {alarm.title.lower()}.")
+    if result["offline_s"]:
+        out.append(
+            f"It could not reach the cloud for {result['offline_s']} s in total and stored up to "
+            f"{result['peak_waiting']} messages."
+        )
+        if result["recovery_s"] is not None:
+            out.append(f"Once back, it caught up within {result['recovery_s']} s.")
+    else:
+        out.append("It never lost contact with the cloud.")
+    lost = result["dropped"]
+    out.append(
+        f"{result['delivered']} of {result['created']} messages arrived"
+        + (f", and {lost} were dropped." if lost else ", and none were dropped.")
+    )
+    return " ".join(out)
+
+
 def play(mission: Mission, seed: int, policy: Policy | None = None) -> dict[str, Any]:
     """The whole mission as one document that the browser can play, pause and replay."""
     policy = policy or Policy()
@@ -612,6 +637,7 @@ def play(mission: Mission, seed: int, policy: Policy | None = None) -> dict[str,
     runs = {k: run_network(world, p) for k, (_, p) in policies(policy).items()}
     main = runs["predictive" if policy.predictive else "scored"]
     n = mission.seconds
+    events, result = timeline(world, main), summarise(main)
     links: dict[str, Any] = {}
     for k in LINK_IDS:
         s = [world.samples[t][k] for t in range(n)]
@@ -653,8 +679,9 @@ def play(mission: Mission, seed: int, policy: Policy | None = None) -> dict[str,
             "range_km": [round(s.range_km) for s in world.sky],
             "seconds_left": [s.seconds_left for s in world.sky],
         },
-        "events": [asdict(e) for e in timeline(world, main)],
-        "result": summarise(main),
+        "events": [asdict(e) for e in events],
+        "result": result,
+        "explanation": explain_mission(events, result),
         "comparison": [
             {"id": k, "name": name, **summarise(runs[k])}
             for k, (name, _) in policies(policy).items()

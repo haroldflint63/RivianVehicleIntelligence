@@ -18,13 +18,15 @@ from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request, Respo
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StringConstraints
 
-from .connected_api import router
+from .connected_api import MissionIn, router, to_mission
+from .connected_tools import Connection
 from .copilot import Copilot
 from .detectors import c_to_f
 from .drive import Drive, run_drive
 from .features import FEATURES
 from .insights import explain, insights, model_report
 from .live import LIVE_SECONDS, MAX_LIVE, TRUCKS, InjectionIn, serve_live, truck_drive
+from .mission import WARMUP_S
 from .physics import MPS_PER_MPH
 from .providers import NotFoundError, Place, Providers, UpstreamError
 from .reliability import search, summarise
@@ -89,7 +91,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.constellation = ConstellationSource(
         client, mirror=os.environ.get("VERCEL_PROJECT_PRODUCTION_URL")
     )
-    app.state.copilot = Copilot(client, app.state.providers, os.environ.get("GROQ_API_KEY", ""))
+    app.state.copilot = Copilot(
+        client,
+        app.state.providers,
+        os.environ.get("GROQ_API_KEY", ""),
+        app.state.constellation,
+    )
     yield
     await client.aclose()
 
@@ -163,6 +170,8 @@ class CopilotIn(BaseModel):
     truck: int | None = Field(None, ge=0, lt=len(TRUCKS))
     injections: list[InjectionIn] = Field(default_factory=list, max_length=len(TRUCKS))
     engineer: bool = False
+    # Set when a connected mission is on screen.
+    mission: MissionIn | None = None
 
 
 @app.get("/api/health")
@@ -379,6 +388,7 @@ async def trip(
         start_soc,
         reserve_soc,
         depart_in_hours,
+        await request.app.state.constellation.get(),
     )
     # A GET so the CDN can hold it: the forecast barely changes in 15 minutes.
     response.headers["Cache-Control"] = "public, s-maxage=900, stale-while-revalidate=3600"
@@ -411,11 +421,24 @@ async def copilot(request: Request, body: CopilotIn) -> dict[str, Any]:
         raise HTTPException(404, "No such scenario.")
     if body.messages[-1].role != "user":
         raise HTTPException(422, "The last message must be from the user.")
-    if body.truck is None:
+    connection = None
+    if body.mission:
+        mission, policy = to_mission(body.mission)
+        connection = Connection(
+            mission, body.mission.seed, min(body.t, mission.seconds - 1), policy
+        )
+        drive = await asyncio.to_thread(connection.drive)
+        body.t = connection.t + WARMUP_S
+    elif body.truck is None:
         drive = await asyncio.to_thread(cached_drive, body.scenario, body.seed)
     else:
         drive = await asyncio.to_thread(truck_drive, body.truck, body.injections, body.t)
     answer = await request.app.state.copilot.ask(
-        [m.model_dump() for m in body.messages], drive, body.t, body.engineer
+        [m.model_dump() for m in body.messages],
+        drive,
+        body.t,
+        body.engineer,
+        connection,
+        (body.t, body.injections) if body.truck is not None else (700, []),
     )
     return asdict(answer)

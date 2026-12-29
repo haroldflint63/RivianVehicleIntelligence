@@ -130,7 +130,8 @@ class Providers:
         self._http = client
         self._cache = TtlCache(ttl_s=900)
 
-    async def _get(self, service: str, url: str, params: dict[str, Any]) -> Any:
+    async def fetch(self, service: str, url: str, params: dict[str, Any], keep: bool = True) -> Any:
+        """`keep=False` skips the cache, for large files whose useful part is cached elsewhere."""
         key = url + repr(sorted(params.items()))
         if (hit := self._cache.get(key)) is not None:
             return hit
@@ -140,7 +141,8 @@ class Providers:
                 r = await self._http.get(url, params=params)
                 if r.status_code == 200:
                     data = r.json()
-                    self._cache.put(key, data)
+                    if keep:
+                        self._cache.put(key, data)
                     return data
                 reason = f"HTTP {r.status_code}"
                 if r.status_code < 500 and r.status_code != 429:
@@ -150,6 +152,9 @@ class Providers:
             if attempt == 0:
                 await asyncio.sleep(0.4)
         raise UpstreamError(service, reason)
+
+    async def _get(self, service: str, url: str, params: dict[str, Any]) -> Any:
+        return await self.fetch(service, url, params)
 
     async def geocode(self, query: str, limit: int = 5) -> list[Place]:
         """US places. Accepts 'Truckee', 'Truckee, CA' or 'Truckee, California'."""

@@ -13,6 +13,7 @@ from .mission import (
     FAULT_LABELS,
     FLEET_EVENTS,
     MISSIONS,
+    Mission,
     VehicleFault,
     cached_mission,
     custom,
@@ -141,22 +142,31 @@ class MissionIn(BaseModel):
     min_elevation: float = Field(DEFAULT_MIN_ELEVATION, ge=5, le=80)
     rain: float = Field(0.0, ge=0, le=1)
     policy: PolicyIn = Field(default_factory=PolicyIn)
+    # True plays the mission as published, ignoring everything here except the seed and policy.
+    preset: bool = False
 
 
-@router.post("/api/missions/run")
-async def run_custom(body: MissionIn) -> Response:
-    """The Simulation Lab: a known road with the visitor's own faults and priorities."""
+def to_mission(body: MissionIn) -> tuple[Mission, Policy]:
     if body.base not in MISSIONS:
         raise HTTPException(404, "No such mission.")
+    policy = Policy(**body.policy.model_dump())
+    if body.preset:
+        return MISSIONS[body.base], policy
     fault = body.vehicle_fault
-    m = custom(
+    mission = custom(
         body.base,
         [NetworkFault(f.kind, f.at, f.duration) for f in body.network_faults],
         VehicleFault(Fault(fault.fault), fault.at) if fault else None,
         body.min_elevation,
         body.rain,
     )
-    policy = Policy(**body.policy.model_dump())
+    return mission, policy
+
+
+@router.post("/api/missions/run")
+async def run_custom(body: MissionIn) -> Response:
+    """The Simulation Lab: a known road with the visitor's own faults and priorities."""
+    m, policy = to_mission(body)
     return _json(await asyncio.to_thread(play, m, body.seed, policy), {"Cache-Control": "no-store"})
 
 

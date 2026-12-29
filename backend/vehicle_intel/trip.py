@@ -14,14 +14,16 @@ import gzip
 import json
 import math
 import random
-from dataclasses import dataclass, replace
+import time
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from itertools import accumulate, pairwise
 from pathlib import Path
 from typing import Any
 
-from . import physics
+from . import conditions, physics
 from .providers import NotFoundError, Place, Providers, Route, Weather
+from .satellites import Constellation
 from .spec import R1T_LIKE
 
 DATA = Path(__file__).resolve().parents[1] / "data" / "dc_fast_chargers.json.gz"
@@ -494,6 +496,8 @@ class Leg:
     intervals: list[Interval]
     climb_m: float
     temps_c: list[float]
+    heights: list[float] = field(default_factory=list)
+    signal: dict[str, Any] | None = None  # connectivity along the way
 
 
 async def _survey(providers: Providers, route: Route, depart_h: float) -> Leg:
@@ -515,11 +519,12 @@ async def _survey(providers: Providers, route: Route, depart_h: float) -> Leg:
         build_intervals(points, marks, speeds, elevations, weather),
         sum(max(0.0, b - a) for a, b in pairwise(heights)),
         [w.temp_c for w in weather],
+        heights,
     )
 
 
 def compare_options(legs: list[Leg], start_soc: float, reserve: float) -> list[dict[str, Any]]:
-    """The same trip planned for four different priorities. The fastest comes first."""
+    """The same trip planned for different priorities. The fastest comes first."""
     _, stations = load_stations()
     fastest = legs[0]
     energy = energy_for(fastest.intervals)
@@ -529,7 +534,14 @@ def compare_options(legs: list[Leg], start_soc: float, reserve: float) -> list[d
     cautious = max(0.2, reserve + 0.1)
 
     def option(
-        id_: str, name: str, note: str, leg: Leg, e: Energy, keep: float, stop_cost: float = 0.0
+        id_: str,
+        name: str,
+        note: str,
+        why: str,
+        leg: Leg,
+        e: Energy,
+        keep: float,
+        stop_cost: float = 0.0,
     ) -> dict[str, Any]:
         plan = plan_from_intervals(
             leg.points, leg.marks, leg.intervals, stations, start_soc, keep, e, stop_cost
@@ -538,6 +550,8 @@ def compare_options(legs: list[Leg], start_soc: float, reserve: float) -> list[d
             "id": id_,
             "name": name,
             "note": note,
+            "why": why,
+            "connectivity": leg.signal,
             "reserve_soc": keep,
             "coldest_f": round(physics_f(min(leg.temps_c))),
             "warmest_f": round(physics_f(max(leg.temps_c))),
@@ -545,12 +559,24 @@ def compare_options(legs: list[Leg], start_soc: float, reserve: float) -> list[d
             **plan,
         }
 
-    return [
-        option("fastest", "Fastest", "Least total time", fastest, energy, reserve),
+    several = f"Compared {len(legs)} roads." if len(legs) > 1 else "The router knows one road."
+    out = [
+        option(
+            "fastest",
+            "Fastest",
+            "Least total time",
+            f"{several} This one takes the least time, and its stops keep driving plus charging "
+            "as short as possible.",
+            fastest,
+            energy,
+            reserve,
+        ),
         option(
             "efficient",
-            "Least energy",
-            "Driving 10% slower",
+            "Lowest cost",
+            "Least energy, 10% slower",
+            f"{several} This uses the least energy. The planner assumes one price everywhere, so "
+            "least energy is also the lowest cost.",
             thrifty,
             energy_for(thrifty.intervals),
             reserve,
@@ -559,6 +585,7 @@ def compare_options(legs: list[Leg], start_soc: float, reserve: float) -> list[d
             "fewest_stops",
             "Fewest stops",
             "Charges longer to stop less",
+            "The fastest road, planned as if every stop cost an extra hour.",
             fastest,
             energy,
             reserve,
@@ -568,11 +595,60 @@ def compare_options(legs: list[Leg], start_soc: float, reserve: float) -> list[d
             "reserve",
             "Most reserve",
             f"Never below {cautious:.0%}",
+            "The fastest road with more charge kept in hand, for cold, wind or a closed charger.",
             fastest,
             energy,
             cautious,
         ),
     ]
+    if fastest.signal is None:
+        return out
+    linked = min(
+        legs,
+        key=lambda leg: ((s := leg.signal or {})["offline_minutes"], s["weak_cellular_minutes"]),
+    )
+    out.append(
+        option(
+            "connected",
+            "Best connected",
+            "Least time out of reach",
+            f"{several} This one spends the fewest minutes with neither an estimated cellular "
+            "signal nor a satellite overhead.",
+            linked,
+            energy if linked is fastest else energy_for(linked.intervals),
+            reserve,
+        )
+    )
+    return [*out, balanced(out)]
+
+
+BALANCE = {"time": 0.4, "energy": 0.2, "connection": 0.2, "margin": 0.2}
+
+
+def balanced(options: list[dict[str, Any]]) -> dict[str, Any]:
+    """The option with the lowest weighted cost, each part scaled from best (0) to worst (1)."""
+    possible = [o for o in options if o["feasible"]] or options
+
+    def scaled(values: list[float]) -> list[float]:
+        low, high = min(values), max(values)
+        return [(v - low) / (high - low) if high > low else 0.0 for v in values]
+
+    parts = {
+        "time": scaled([o["drive_minutes"] + o["charge_minutes"] for o in possible]),
+        "energy": scaled([o["kwh"] for o in possible]),
+        "connection": scaled([o["connectivity"]["offline_minutes"] for o in possible]),
+        "margin": scaled([-o["arrive_soc_low"] for o in possible]),
+    }
+    cost = [sum(BALANCE[k] * v[i] for k, v in parts.items()) for i in range(len(possible))]
+    best = possible[cost.index(min(cost))]
+    return {
+        **best,
+        "id": "balanced",
+        "name": "Balanced",
+        "note": f"Same as {best['name'].lower()}",
+        "why": "Weighs time 40%, energy 20%, connection 20% and spare charge 20%. Of the options "
+        f"above, “{best['name']}” scores best.",
+    }
 
 
 async def plan_trip(
@@ -582,13 +658,21 @@ async def plan_trip(
     start_soc: float,
     reserve: float,
     depart_h: float = 0.0,
+    constellation: Constellation | None = None,
 ) -> dict[str, Any]:
     routes = await providers.routes(origin, destination)
     if sum(routes[0].distances_m) < 1_000:
         raise NotFoundError("Those places are less than a mile apart.")
     if sum(routes[0].distances_m) > 3_000_000:
         raise NotFoundError("That trip is over 1,860 miles. Try a shorter leg.")
-    legs = await asyncio.gather(*(_survey(providers, r, depart_h) for r in routes[:2]))
+    road = resample(routes[0])[0]
+    (alerts_from, alerts), (closures_from, closed), *legs = await asyncio.gather(
+        conditions.or_unavailable(conditions.weather_alerts(providers, road)),
+        conditions.or_unavailable(conditions.closures(providers, road)),
+        *(_survey(providers, r, depart_h) for r in routes[:2]),
+    )
+    if constellation:
+        legs = await asyncio.to_thread(_with_signal, legs, constellation, depart_h)
     options = await asyncio.to_thread(compare_options, list(legs), start_soc, reserve)
     updated, _ = load_stations()
     return {
@@ -599,9 +683,32 @@ async def plan_trip(
         "charger_data_updated": updated,
         "price_per_kwh": PRICE_PER_KWH,
         "routes_compared": len(legs),
+        "conditions": {
+            "alerts": alerts,
+            "alerts_source": alerts_from,
+            "closures": closed,
+            "closures_source": closures_from,
+            "satellites": constellation.freshness(time.time()) if constellation else None,
+        },
         **options[0],
         "options": options,
     }
+
+
+def _with_signal(legs: list[Leg], group: Constellation, depart_h: float) -> list[Leg]:
+    _, stations = load_stations()
+    sites = [(s.lat, s.lon) for s in stations]
+    leave = time.time() + depart_h * 3600
+    out = []
+    for leg in legs:
+        hours = [0.0, *accumulate(i.distance_m / i.speed / 3600 for i in leg.intervals)]
+        out.append(
+            replace(
+                leg,
+                signal=conditions.connectivity(leg.points, hours, leg.heights, sites, group, leave),
+            )
+        )
+    return out
 
 
 def physics_f(c: float) -> float:
