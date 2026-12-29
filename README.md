@@ -2,72 +2,81 @@
 
 [![CI](https://github.com/haroldflint63/RivianVehicleIntelligence/actions/workflows/ci.yml/badge.svg)](https://github.com/haroldflint63/RivianVehicleIntelligence/actions/workflows/ci.yml)
 
-A live fleet of simulated electric pickups that find their own faults, plan real road trips and explain themselves.
+A simulated electric pickup that finds its own faults with physics, warns early with machine learning, plans real road trips and explains itself.
 
-**[Open the live demo](https://rivian-vehicle-intelligence.vercel.app)**. Pick a truck, break its coolant pump and watch the detectors catch it.
+**[Open the live demo](https://rivian-vehicle-intelligence.vercel.app)**
 
-![Live fleet with a motor cooling fault on one truck and the copilot explaining it](docs/live.png)
+![Overview: the cooling system turns yellow because the forecast expects an alarm within a minute](docs/overview.png)
 
 > Independent project, not affiliated with Rivian. The trucks are simulated, using published R1T
 > mass and range plus my own estimates for everything else.
-> Routes, weather, chargers and recalls are real.
+> Routes, weather, chargers, recalls and complaints are real.
+
+## See it in 60 seconds
+
+1. **Overview.** Press play on the cooling failure. The radiator turns yellow at about 6:20 (forecast), then red at 7:18 (alarm).
+2. **Maintenance.** See which readings pushed the forecast up, and how often forecasts like it came true.
+3. **Live fleet.** Break a tire on any of 12 streaming trucks and wait for it to be caught.
+4. **Copilot.** Ask "Graph motor temperature against speed", then "Can I make it from San Francisco to Truckee?"
+5. **Model performance.** See where the machine learning helps, and where a straight line is just as good.
 
 ## What it does
 
-- **Streams 12 trucks over one WebSocket.** You can break a part on any of them. If the server dies mid-stream, another one carries on from the same second, with no database.
 - **Finds faults by comparing each sensor with physics.** A motor that is hot because it is climbing is fine. A motor hotter than the climb explains has a cooling problem.
-- **Tells a broken sensor from a broken motor.** A jump faster than the motor could physically heat up is blamed on the sensor.
-- **Plans real trips.** It uses real roads, elevation, weather and 8,521 fast chargers, and says how confident it is.
-- **Answers questions with checked numbers.** The AI copilot must look facts up, and code checks every number in its answer. If a new alert makes an answer out of date, the answer says so.
+- **Warns before the alarm.** XGBoost estimates the chance that a physics alarm fires in the next 30 to 120 seconds. It can't raise or silence an alarm.
+- **Shows its reasons.** Every forecast comes with exact SHAP values, other possible causes and a next step.
+- **Streams 12 trucks over one WebSocket.** If the server dies, another carries on from the same second, with no database.
+- **Plans real trips** on real roads, hills, forecast weather and 8,521 fast chargers, and compares four ways to drive them.
+- **Answers questions with checked numbers.** The copilot must look facts up, and code checks every number in its answer. It can draw charts, but only from a fixed set of chart types.
+- **Also:** a 3D truck with x-ray, exploded and heat views, CSV import and export, PDF health reports, voice questions, and NHTSA recalls and complaints.
 
-## Does the detection work?
+## Does it work?
 
-The simulator knows what it broke and when, so detectors can be graded. These are 1,400 simulated drives with random fault severity, none of them used for tuning:
+The simulator knows what it broke and when, so everything can be graded on drives that were never used for tuning.
+
+**Physics alarms**, on 1,400 drives:
 
 | | First version (z-score) | Current (physics) |
 |---|---|---|
 | Faults correctly named | 25% | **87%** |
 | False alarms per hour | 40.7 | **0.03** |
 
-The first version alarmed on every healthy drive. CI fails if a change drops the current version below 80% or above 0.15 false alarms per hour.
+**Early warnings**, 60 seconds ahead, on 1,100 other drives. Scores are average precision, where 1 is perfect:
 
-**What it misses:** about a quarter of cooling and battery faults. A more sensitive setting finds 98% of cooling faults but gives nine times as many false alarms. I chose fewer false alarms, because drivers stop trusting an alarm that is often wrong. The Accuracy page shows the full trade-off.
+| System | XGBoost | Straight-line trend | Typical head start in the app |
+|---|---|---|---|
+| Motor cooling | 0.997 | 0.988 | 58 s |
+| Tires | 0.868 | 0.836 | 38 s |
+| Battery | 0.640 | 0.554 | 22 s |
 
-**What this doesn't prove:** the simulator and detectors share the same equations. Each simulated truck varies and its sensors are noisy, but real vehicle data would be harder.
+The machine learning earns its place mainly on battery faults. For cooling, a trend line is nearly as good, and at 30 seconds it is slightly better. [How the models were built and tested](docs/machine-learning.md).
 
-![Trip planner with route, charging stop and confidence band](docs/trip.png)
+**What it misses:** the physics alarms miss about a quarter of cooling and battery faults. A more sensitive setting finds 98% of cooling faults but gives nine times as many false alarms. I chose fewer false alarms, because drivers stop trusting an alarm that is often wrong.
+
+**What this doesn't prove:** the simulator, detectors and training data share the same equations. Real vehicle data would be harder.
+
+![Trip planner with four options, route, charging stop and confidence band](docs/trip.png)
 
 ## How it works
 
 ```mermaid
 flowchart LR
-  UI[Flutter web app] -->|scenario + seed| API[FastAPI on Vercel]
+  UI[Flutter web app<br/>+ three.js truck] -->|scenario + seed| API[FastAPI on Vercel]
   UI <-->|WebSocket| LIVE[Live fleet] --> SIM
-  API --> SIM[Seeded simulator] --> DET[Physics detectors]
-  API --> TRIP[Trip planner]
-  API --> COP[Copilot] -->|tools| DET & TRIP & NHTSA
-  TRIP --> OSRM[OSRM routes] & METEO[Open-Meteo] & CH[(Charger snapshot)]
+  API --> SIM[Seeded simulator] --> DET[Physics detectors] --> ML[Early-warning models<br/>+ SHAP]
+  API --> TRIP[Trip planner] --> EXT[OSRM, Open-Meteo,<br/>charger snapshot]
+  API --> COP[Copilot] -->|tools| DET & ML & TRIP & NHTSA
   COP --> GROQ[Groq models]
 ```
 
-| Decision | Why |
+| Read more | |
 |---|---|
-| A drive is a pure function of scenario and seed | The first version streamed from an always-on server. The free host suspended it and the demo died. Now any serverless instance can rebuild any drive, and every bug can be replayed. |
-| Live sessions are kept in the browser | Serverless cuts connections every few minutes. The browser sends back its last timestamp and the faults it added, and any server can rebuild the rest. See the [protocol](docs/live-protocol.md). |
-| The copilot gets a seed, never sensor values | The server recomputes the drive, so a browser can't feed the AI invented data. |
-| No AI in fault detection | Safety logic should be testable and work offline. The model only explains results. |
-| Three models tried in order | Each has its own free quota. If all fail, the answer comes straight from the vehicle data. |
-| Charge stops chosen by dynamic programming | Finds the fastest set of stops that keeps the reserve even on a bad day (90th percentile energy use). |
-| Charger list committed as a snapshot | No key, no rate limit. The cost is that new chargers need a [refresh](backend/scripts/refresh_chargers.py). |
-
-### Detectors
-
-| Fault | Method | Code |
-|---|---|---|
-| Motor cooling | Thermal model running beside the sensor, CUSUM on the gap | [`MotorThermalMonitor`](backend/vehicle_intel/detectors.py) |
-| Temperature sensor | Rejects changes faster than the motor's heat capacity allows | same |
-| Tire leak | Each tire against the other three, so warm-up cancels out | `TirePressureMonitor` |
-| Battery resistance | Weighted regression of voltage sag on current, corrected for temperature | `PackResistanceMonitor` |
+| [Engineering decisions](docs/engineering-decisions.md) | What I chose, what it cost, and what I left out |
+| [Architecture](docs/architecture.md) | How the parts fit, and what happens when one fails |
+| [Machine learning](docs/machine-learning.md) | Data, leakage rules, results, limits |
+| [API](docs/api.md), [live protocol](docs/live-protocol.md) | Endpoints and the WebSocket |
+| [Testing](docs/testing.md) | What is tested, and what isn't |
+| [Deployment](docs/deployment.md), [data storage](docs/database.md), [design system](docs/design-system.md) | |
 
 ## Run it
 
@@ -83,21 +92,22 @@ python scripts/serve.py        # http://localhost:8000, API docs at /api/docs
 The copilot's AI is optional: copy `.env.example` to `.env` and add a free [Groq](https://console.groq.com) key.
 
 ```bash
-pytest                          # engine tests and the detection gate
-python scripts/benchmark.py     # reproduce the table above, takes seconds
-python evals/copilot_eval.py    # 15 live copilot questions, needs a key
-cd ../flutter_app && flutter test
+pytest                                      # engine tests and quality gates
+python scripts/benchmark.py                 # reproduce the physics table, takes seconds
+pip install -e ".[ml]" && python ml/train.py   # retrain and re-test the models, about a minute
+cd ../flutter_app && flutter test           # app tests
+cd ../e2e && npm install && npm test        # browser tests, with the server running
 ```
 
 ## Limits
 
 - Live trucks run at ten times real speed, for one simulated hour. Resuming works by recomputing the simulation, which real trucks would replace with a stored event log.
 - The motor, battery and drag values are estimates tuned so that 60 mph matches the published 314-mile range.
-- Trips ignore traffic, charger outages and towing. Weather is current, not forecast for arrival time.
-- The copilot check covers numbers, not wording. To limit invented problems, the server sends the real alert list with every question and adds any active fault the answer leaves out.
-- The rate limit is per server instance, so it slows abuse but isn't a hard cap.
+- Trips ignore traffic, charger outages and towing. Charging cost assumes one price everywhere.
+- The copilot check covers numbers, not wording. The server sends the real alert list with every question and adds any active fault the answer leaves out.
+- The free AI quota is about 300 requests a day, and a question takes two or three. When it runs out, answers come straight from the vehicle data and say so.
 - OSRM and Open-Meteo are free public services with no uptime promise. When one is down, the app says which.
 
 ## Data
 
-[OSRM](https://project-osrm.org) and [OpenStreetMap](https://www.openstreetmap.org/copyright) (routes and map), [Open-Meteo](https://open-meteo.com) (weather, elevation, place search), [US DOE Alternative Fuel Stations](https://afdc.energy.gov/stations) (chargers), [NHTSA](https://www.nhtsa.gov/recalls) (recalls). Barlow font under the [SIL Open Font License](flutter_app/assets/fonts/OFL.txt). Code is [MIT](LICENSE).
+[OSRM](https://project-osrm.org) and [OpenStreetMap](https://www.openstreetmap.org/copyright) (routes and map), [Open-Meteo](https://open-meteo.com) (weather, elevation, place search), [US DOE Alternative Fuel Stations](https://afdc.energy.gov/stations) (chargers), [NHTSA](https://www.nhtsa.gov/recalls) (recalls and complaints). The truck model is my own; it is drawn with [three.js](https://threejs.org) (MIT). Barlow font under the [SIL Open Font License](flutter_app/assets/fonts/OFL.txt). Code is [MIT](LICENSE).

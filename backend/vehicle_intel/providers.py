@@ -8,9 +8,12 @@ import asyncio
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
+
+from .reliability import groups_for
 
 
 class UpstreamError(Exception):
@@ -167,13 +170,19 @@ class Providers:
                 places.append(Place(r["latitude"], r["longitude"], label))
         return places[:limit]
 
-    async def route(self, a: Place, b: Place) -> Route:
+    async def routes(self, a: Place, b: Place) -> list[Route]:
+        """Fastest first, then any alternatives the router knows."""
         try:
             data = await self._get(
                 "Routing",
                 "https://router.project-osrm.org/route/v1/driving/"
                 f"{a.lon:.5f},{a.lat:.5f};{b.lon:.5f},{b.lat:.5f}",
-                {"overview": "full", "geometries": "geojson", "annotations": "speed,distance"},
+                {
+                    "overview": "full",
+                    "geometries": "geojson",
+                    "annotations": "speed,distance",
+                    "alternatives": "2",
+                },
             )
         except UpstreamError as exc:
             if "HTTP 400" in str(exc):
@@ -181,13 +190,15 @@ class Providers:
             raise
         if not data.get("routes"):
             raise NotFoundError("No driving route between those places.")
-        best = data["routes"][0]
-        note = best["legs"][0]["annotation"]
-        points = [(lat, lon) for lon, lat in best["geometry"]["coordinates"]]
-        n = min(len(points) - 1, len(note["speed"]))
-        if n < 1:
-            raise NotFoundError("Those places are at the same spot.")
-        return Route(points[: n + 1], note["speed"][:n], note["distance"][:n])
+        out = []
+        for found in data["routes"]:
+            note = found["legs"][0]["annotation"]
+            points = [(lat, lon) for lon, lat in found["geometry"]["coordinates"]]
+            n = min(len(points) - 1, len(note["speed"]))
+            if n < 1:
+                raise NotFoundError("Those places are at the same spot.")
+            out.append(Route(points[: n + 1], note["speed"][:n], note["distance"][:n]))
+        return out
 
     async def elevations(self, points: list[tuple[float, float]]) -> list[float]:
         chunks = [points[i : i + 100] for i in range(0, len(points), 100)]
@@ -206,22 +217,69 @@ class Providers:
         )
         return [float(e or 0.0) for part in parts for e in part["elevation"]]
 
-    async def weather(self, points: list[tuple[float, float]]) -> list[Weather]:
+    async def weather(
+        self, points: list[tuple[float, float]], hours_ahead: list[float]
+    ) -> list[Weather]:
+        """The forecast for each point at the time the truck should get there."""
         data = await self._get(
             "Weather",
             "https://api.open-meteo.com/v1/forecast",
             {
                 "latitude": ",".join(f"{p[0]:.3f}" for p in points),
                 "longitude": ",".join(f"{p[1]:.3f}" for p in points),
-                "current": "temperature_2m,wind_speed_10m,wind_direction_10m",
+                "hourly": "temperature_2m,wind_speed_10m,wind_direction_10m",
+                "forecast_days": 5,
+                "timezone": "UTC",
                 "wind_speed_unit": "ms",
             },
         )
         rows = data if isinstance(data, list) else [data]
-        return [
-            Weather(c["temperature_2m"], c["wind_speed_10m"], c["wind_direction_10m"])
-            for c in (row["current"] for row in rows)
+        out = []
+        for row, ahead in zip(rows, hours_ahead, strict=True):
+            hourly = row["hourly"]
+            start = datetime.fromisoformat(hourly["time"][0]).replace(tzinfo=UTC)
+            hour = round((datetime.now(UTC) - start).total_seconds() / 3600 + ahead)
+            i = min(max(hour, 0), len(hourly["time"]) - 1)
+            out.append(
+                Weather(
+                    hourly["temperature_2m"][i],
+                    hourly["wind_speed_10m"][i],
+                    hourly["wind_direction_10m"][i],
+                )
+            )
+        return out
+
+    async def complaints(self, model: str, year: int) -> list[dict[str, Any]]:
+        try:
+            data = await self._get(
+                "NHTSA complaints",
+                "https://api.nhtsa.gov/complaints/complaintsByVehicle",
+                {"make": "RIVIAN", "model": model, "modelYear": year},
+            )
+        except UpstreamError as exc:
+            if "HTTP 400" in str(exc):
+                return []
+            raise
+
+        def iso(us: str) -> str:
+            # Unlike recalls, complaint dates really are month first.
+            parts = us.split("/")
+            return f"{parts[2]}-{parts[0]:0>2}-{parts[1]:0>2}" if len(parts) == 3 else ""
+
+        rows = [
+            {
+                "id": r.get("odiNumber", 0),
+                "filed": iso(r.get("dateComplaintFiled", "")),
+                "components": r.get("components", ""),
+                "groups": groups_for(r.get("components", "")),
+                "summary": r.get("summary", ""),
+                "crash": bool(r.get("crash")),
+                "fire": bool(r.get("fire")),
+                "injuries": int(r.get("numberOfInjuries") or 0),
+            }
+            for r in data.get("results", [])
         ]
+        return sorted(rows, key=lambda r: str(r["filed"]), reverse=True)
 
     async def recalls(self, model: str, year: int) -> list[dict[str, Any]]:
         try:

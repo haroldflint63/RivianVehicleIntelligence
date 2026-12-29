@@ -4,9 +4,10 @@ import json
 import httpx
 import pytest
 
+from vehicle_intel import copilot
 from vehicle_intel.copilot import MODELS, Copilot, unsupported_numbers
 from vehicle_intel.drive import run_drive
-from vehicle_intel.providers import Providers
+from vehicle_intel.providers import Place, Providers, Weather
 from vehicle_intel.simulator import SCENARIOS
 
 SEED = SCENARIOS["cooling_failure"].demo_seed
@@ -128,3 +129,76 @@ def test_copilot_cannot_see_the_future():
     _, sent = ask([call("get_vehicle_status"), say("Fine.")], t=60)
     assert json.loads(sent[1]["messages"][-1]["content"])["active_alerts"] == "none"
     assert "cooling" not in sent[0]["messages"][0]["content"].lower()
+
+
+def test_a_requested_chart_is_returned_with_the_answer():
+    args = json.dumps({"kind": "line", "signals": ["motor_temp", "speed"], "last_minutes": 5})
+    answer, sent = ask([call("make_chart", args), say("Motor cooling is failing; see the chart.")])
+    assert answer.chart["kind"] == "line" and answer.verified
+    # The model gets a summary, not every data point.
+    assert len(sent[1]["messages"][-1]["content"]) < 900
+
+
+@pytest.mark.parametrize(
+    "args", ['{"kind": "line", "signals": ["passwords"]}', '{"kind": "drop table"}', "not json"]
+)
+def test_invalid_chart_requests_reach_the_model_as_errors(args):
+    answer, sent = ask([call("make_chart", args), say("I could not draw that. Cooling failing.")])
+    assert answer.chart is None
+    assert "error" in sent[1]["messages"][-1]["content"]
+
+
+@pytest.mark.parametrize(
+    "tool,args,expect",
+    [
+        ("get_history", '{"signal": "voltage", "last_minutes": 5}', "Battery voltage"),
+        ("predict_risk", "{}", "alarm already active"),
+        ("compare_drives", '{"drives": ["city", "highway"]}', "Healthy highway drive"),
+        ("model_performance", "{}", "false alarms per hour of driving"),
+    ],
+)
+def test_new_tools_answer_from_real_calculations(tool, args, expect):
+    answer, sent = ask([call(tool, args), say("Cooling is failing.")])
+    assert expect in sent[1]["messages"][-1]["content"]
+    assert answer.tools == [tool]
+
+
+def test_engineer_mode_changes_only_the_style():
+    _, simple = ask([say("Cooling.")])
+    assert "everyday words" in simple[0]["messages"][0]["content"]
+
+
+def test_a_short_rate_limit_is_waited_out():
+    busy = [httpx.Response(429, headers={"retry-after": "0.01"}) for _ in MODELS]
+    answer, sent = ask([*busy, say("Cooling is failing.")])
+    assert answer.model == MODELS[0] and len(sent) == len(MODELS) + 1
+
+
+def test_a_long_rate_limit_gives_the_offline_answer_at_once():
+    busy = [httpx.Response(429, headers={"retry-after": "600"}) for _ in MODELS]
+    answer, sent = ask(busy)
+    assert answer.model is None and len(sent) == len(MODELS)
+
+
+def test_forecast_survives_two_chargers_at_the_same_distance(monkeypatch):
+    """Seen live: sorting (distance, station) pairs crashed when two distances were equal."""
+    updated, stations = copilot.load_stations()
+    monkeypatch.setattr(copilot, "load_stations", lambda: (updated, [stations[0]] * 4))
+
+    class Fake:
+        async def geocode(self, place, count):
+            return [Place(39.3, -120.2, "Truckee, California")]
+
+        async def weather(self, points, hours):
+            return [Weather(0.0, 5.0, 0.0) for _ in points]
+
+    bot = Copilot(None, Fake(), "key")
+    drive = run_drive("normal", 1)
+    out = asyncio.run(bot._run_tool("get_forecast", {"place": "Truckee, CA"}, drive, 300))
+    assert out["forecast"][0]["temp_f"] == 32 and len(out["nearest_fast_chargers"]) == 3
+
+
+def test_a_chart_that_was_never_drawn_is_not_described():
+    """Seen live with the smaller model."""
+    answer, _ = ask([say("Motor cooling is failing. The chart shows the energy use.")])
+    assert answer.text == "Motor cooling is failing."

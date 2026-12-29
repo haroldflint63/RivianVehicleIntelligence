@@ -4,102 +4,56 @@ import '../api.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 
-class RecallsPage extends StatefulWidget {
-  const RecallsPage(this.api, {super.key});
-  final Api api;
-
-  @override
-  State<RecallsPage> createState() => _RecallsPageState();
-}
-
-class _RecallsPageState extends State<RecallsPage> {
-  String _model = 'R1T';
-  int _year = 2022;
-  late Future<List<Recall>> _data = widget.api.recalls(_model, _year);
-
-  void _load() => setState(() => _data = widget.api.recalls(_model, _year));
+class RecallResults extends StatelessWidget {
+  const RecallResults(this.data, this.model, this.year, {super.key, required this.onRetry});
+  final Future<List<Recall>> data;
+  final String model;
+  final int year;
+  final VoidCallback onRetry;
 
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     final text = Theme.of(context).textTheme;
-    return PageBody(
-      title: 'Safety recalls',
-      lead:
-          'Live from NHTSA, the US road safety agency. A recall may cover only some trucks, so '
-          'check your VIN at nhtsa.gov/recalls.',
-      children: [
-        Wrap(
-          spacing: 12,
-          runSpacing: 12,
+    return FutureBuilder(
+      future: data,
+      builder: (context, snap) {
+        if (snap.connectionState != ConnectionState.done) {
+          return const Loading('Asking NHTSA');
+        }
+        if (snap.hasError) return ErrorNotice('${snap.error}', onRetry: onRetry);
+        final rows = snap.data!;
+        if (rows.isEmpty) {
+          return Panel(child: Text('NHTSA lists no recalls for the $year $model.'));
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            DropdownMenu<String>(
-              width: 140,
-              label: const Text('Model'),
-              initialSelection: _model,
-              requestFocusOnTap: false,
-              onSelected: (v) {
-                _model = v ?? _model;
-                _load();
-              },
-              dropdownMenuEntries: const [
-                DropdownMenuEntry(value: 'R1T', label: 'R1T'),
-                DropdownMenuEntry(value: 'R1S', label: 'R1S'),
-              ],
+            Text(
+              '${rows.length} ${rows.length == 1 ? 'recall' : 'recalls'} for the $year $model',
+              style: text.titleLarge,
             ),
-            DropdownMenu<int>(
-              width: 140,
-              label: const Text('Year'),
-              initialSelection: _year,
-              requestFocusOnTap: false,
-              onSelected: (v) {
-                _year = v ?? _year;
-                _load();
-              },
-              dropdownMenuEntries: [
-                for (var y = 2022; y <= 2026; y++) DropdownMenuEntry(value: y, label: '$y'),
-              ],
+            Text(
+              'A recall may cover only some trucks. Check your VIN at nhtsa.gov/recalls.',
+              style: TextStyle(color: p.inkSoft),
+            ),
+            const SizedBox(height: 12),
+            Material(
+              color: p.card,
+              borderRadius: BorderRadius.circular(14),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                children: [
+                  for (final (i, r) in rows.indexed) ...[
+                    if (i > 0) const Divider(),
+                    _RecallTile(r, key: ValueKey(r.campaign)),
+                  ],
+                ],
+              ),
             ),
           ],
-        ),
-        const SizedBox(height: 16),
-        FutureBuilder(
-          future: _data,
-          builder: (context, snap) {
-            if (snap.connectionState != ConnectionState.done) {
-              return const Loading('Asking NHTSA');
-            }
-            if (snap.hasError) return ErrorNotice('${snap.error}', onRetry: _load);
-            final rows = snap.data!;
-            if (rows.isEmpty) {
-              return Panel(child: Text('NHTSA lists no recalls for the $_year $_model.'));
-            }
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  '${rows.length} ${rows.length == 1 ? 'recall' : 'recalls'} for the $_year $_model',
-                  style: text.titleLarge,
-                ),
-                const SizedBox(height: 12),
-                Material(
-                  color: p.card,
-                  borderRadius: BorderRadius.circular(10),
-                  clipBehavior: Clip.antiAlias,
-                  child: Column(
-                    children: [
-                      for (final (i, r) in rows.indexed) ...[
-                        if (i > 0) const Divider(),
-                        _RecallTile(r, key: ValueKey(r.campaign)),
-                      ],
-                    ],
-                  ),
-                ),
-              ],
-            );
-          },
-        ),
-      ],
+        );
+      },
     );
   }
 }
@@ -137,7 +91,7 @@ class _RecallTile extends StatelessWidget {
         '${r.campaign}, reported ${r.date}'
         '${r.overTheAir ? ', fixed by software update' : ''}'
         '${r.doNotDrive ? ', do not drive' : ''}',
-        style: text.bodySmall!.copyWith(color: r.doNotDrive ? p.critical : p.inkSoft),
+        style: text.bodySmall!.copyWith(color: r.doNotDrive ? p.criticalText : p.inkSoft),
       ),
       children: [
         part('What is wrong', r.summary),

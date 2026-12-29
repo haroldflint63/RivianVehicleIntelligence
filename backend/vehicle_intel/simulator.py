@@ -34,7 +34,13 @@ class Scenario:
     climb: bool = False
     start_soc: float = 0.78
     demo_seed: int = 1  # a clear example, shown first in the app
+    style: str = "mixed"  # mixed | city | highway
+    second: Fault = Fault.NONE  # starts SECOND_DELAY_S after the first
+    # The detection benchmark scores a fixed set, so its results stay comparable over time.
+    scored: bool = True
 
+
+SECOND_DELAY_S = 90
 
 SCENARIOS: dict[str, Scenario] = {
     s.id: s
@@ -89,6 +95,39 @@ SCENARIOS: dict[str, Scenario] = {
             "Mixed city and highway driving in mild weather.",
             Fault.NONE,
         ),
+        Scenario(
+            "city",
+            "Healthy city drive",
+            "Stop and go. Low speed and frequent regeneration make this the most efficient drive.",
+            Fault.NONE,
+            style="city",
+            scored=False,
+        ),
+        Scenario(
+            "highway",
+            "Healthy highway drive",
+            "Steady high speed. Air drag dominates, so energy use climbs.",
+            Fault.NONE,
+            style="highway",
+            scored=False,
+        ),
+        Scenario(
+            "extreme_heat",
+            "Healthy drive in extreme heat",
+            "At 108 °F the motor runs hot and the air conditioning works hard. Nothing is broken.",
+            Fault.NONE,
+            outside_c=42.0,
+            scored=False,
+        ),
+        Scenario(
+            "multi_fault",
+            "Two faults at once",
+            "The coolant pump fades, then a tire starts to leak. Each needs its own alert.",
+            Fault.COOLING,
+            demo_seed=46,
+            second=Fault.TIRE,
+            scored=False,
+        ),
     )
 }
 
@@ -133,11 +172,17 @@ def ground_truth(scenario: Scenario, seed: int) -> Truth:
     return Truth(scenario.fault, random.Random(f"onset:{scenario.id}:{seed}").randint(240, 330))
 
 
-def _speed_targets(rng: random.Random, duration: int, climb: bool) -> list[float]:
+def _speed_targets(
+    rng: random.Random, duration: int, climb: bool, style: str = "mixed"
+) -> list[float]:
     targets: list[float] = []
     while len(targets) < duration:
         if climb:
             mph, hold = rng.uniform(52, 64), rng.randint(50, 110)
+        elif style == "city":
+            mph, hold = rng.choice([0.0, 20.0, 25.0, 30.0, 35.0]), rng.randint(12, 45)
+        elif style == "highway":
+            mph, hold = rng.uniform(66, 76), rng.randint(60, 150)
         elif rng.random() < 0.35:
             mph, hold = rng.choice([0.0, 25.0, 35.0, 42.0]), rng.randint(15, 45)
         else:
@@ -188,7 +233,7 @@ def simulate(
         cooling_left, leak_rate, r_growth = 0.05, 2.2 / 60.0, 1.1
     glitch_until, glitch_size, next_glitch = -1, 0.0, onset
 
-    targets = _speed_targets(rng, duration, scenario.climb)
+    targets = _speed_targets(rng, duration, scenario.climb, scenario.style)
     grades = _grades(rng, duration, scenario.climb)
 
     speed, soc = targets[0], scenario.start_soc + rng.uniform(-0.05, 0.05)
@@ -205,13 +250,14 @@ def simulate(
         wheel = (load.total + load.aero * (drag - 1.0)) * speed
         power = physics.battery_power(spec, wheel, spec.base_aux_w + physics.hvac_power(outside))
 
-        faulted = t >= onset
-        since = t - onset
+        since = {truth.fault: t - onset}
+        if scenario.second is not Fault.NONE and not injection:
+            since[scenario.second] = t - onset - SECOND_DELAY_S
 
         # Motor heat balance
         conductance = cooling
-        if faulted and truth.fault is Fault.COOLING:
-            fade = min(1.0, since / 60.0)
+        if since.get(Fault.COOLING, -1) >= 0:
+            fade = min(1.0, since[Fault.COOLING] / 60.0)
             conductance *= 1.0 - fade * (1.0 - cooling_left)
         heat = abs(wheel) * losses + 300.0
         cooled = conductance * (motor_temp - (outside + 12.0))
@@ -219,8 +265,8 @@ def simulate(
 
         # Battery
         resistance = physics.pack_resistance(spec, pack_temp) * pack_r
-        if faulted and truth.fault is Fault.BATTERY:
-            resistance *= 1.0 + r_growth * min(1.0, since / 120.0)
+        if since.get(Fault.BATTERY, -1) >= 0:
+            resistance *= 1.0 + r_growth * min(1.0, since[Fault.BATTERY] / 120.0)
         ocv = physics.open_circuit_voltage(spec, soc)
         current = physics.pack_current(ocv, resistance, power)
         voltage = ocv - current * resistance
@@ -229,7 +275,7 @@ def simulate(
 
         # Tires warm with speed and gain pressure
         tire_heat += (min(speed / 30.0, 1.0) * 3.0 - tire_heat) / 400.0
-        if faulted and truth.fault is Fault.TIRE:
+        if since.get(Fault.TIRE, -1) >= 0:
             leaked += leak_rate
         tires = [
             spec.tire_pressure_psi + tire_offsets[i] + tire_heat + rng.gauss(0.0, 0.15)

@@ -4,43 +4,9 @@ import '../api.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 
-class AccuracyPage extends StatefulWidget {
-  const AccuracyPage(this.api, {super.key});
-  final Api api;
-
-  @override
-  State<AccuracyPage> createState() => _AccuracyPageState();
-}
-
-class _AccuracyPageState extends State<AccuracyPage> {
-  late Future<Benchmark> _data = widget.api.benchmark();
-
-  @override
-  Widget build(BuildContext context) => PageBody(
-    title: 'How accurate is it?',
-    lead:
-        'The simulator knows exactly what it broke and when, so every detector can be graded. '
-        'These drives were never used for tuning.',
-    children: [
-      FutureBuilder(
-        future: _data,
-        builder: (context, snap) {
-          if (snap.hasError) {
-            return ErrorNotice(
-              '${snap.error}',
-              onRetry: () => setState(() => _data = widget.api.benchmark()),
-            );
-          }
-          if (!snap.hasData) return const Loading('Loading results');
-          return _Results(snap.data!);
-        },
-      ),
-    ],
-  );
-}
-
-class _Results extends StatelessWidget {
-  const _Results(this.b);
+/// How well the physics detectors did on drives held back from tuning.
+class BenchmarkResults extends StatelessWidget {
+  const BenchmarkResults(this.b, {super.key});
   final Benchmark b;
 
   static String _pct(int a, int n) => '${(a / n * 100).round()}%';

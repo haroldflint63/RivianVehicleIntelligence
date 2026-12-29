@@ -36,11 +36,13 @@ class Tracker:
     """Everything the truck works out from its sensors, one reading at a time."""
 
     def __init__(self) -> None:
-        self._thermal = MotorThermalMonitor()
+        self.thermal = MotorThermalMonitor()
+        self.tires = TirePressureMonitor()
+        self.pack = PackResistanceMonitor()
         self._monitors: list[Detector] = [
-            self._thermal,
-            TirePressureMonitor(),
-            PackResistanceMonitor(),
+            self.thermal,
+            self.tires,
+            self.pack,
             ColdPackAdvisor(),
         ]
         self._range = RangeEstimator()
@@ -49,7 +51,7 @@ class Tracker:
 
     def update(self, r: Reading) -> list[Event]:
         events = [e for m in self._monitors if (e := m.update(r))]
-        baseline = self._thermal.baseline_c
+        baseline = self.thermal.baseline_c
         self.expected_motor_c = r.motor_temp_c if baseline is None else baseline
         self.range_mi = self._range.update(r)
         return events

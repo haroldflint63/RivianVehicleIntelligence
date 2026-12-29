@@ -40,7 +40,11 @@ class LineChart extends StatefulWidget {
     this.thresholdLabel,
     this.marks = const [],
     this.height = 180,
+    this.cursor,
   });
+
+  /// Shared between charts so hovering one shows the same moment on all of them.
+  final ValueNotifier<int?>? cursor;
 
   final String title;
   final List<ChartSeries> series;
@@ -61,7 +65,14 @@ class LineChart extends StatefulWidget {
 
 class _LineChartState extends State<LineChart> {
   static const _left = 44.0;
-  int? _hover;
+  late final ValueNotifier<int?> _own = ValueNotifier(null);
+  ValueNotifier<int?> get _cursor => widget.cursor ?? _own;
+
+  @override
+  void dispose() {
+    _own.dispose();
+    super.dispose();
+  }
 
   int get _count => widget.visible ?? widget.x.length;
 
@@ -72,14 +83,17 @@ class _LineChartState extends State<LineChart> {
     for (var i = 0; i < _count; i++) {
       if ((x[i] - at).abs() < (x[best] - at).abs()) best = i;
     }
-    if (best != _hover) setState(() => _hover = best);
+    _cursor.value = best;
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      ValueListenableBuilder(valueListenable: _cursor, builder: (context, at, _) => _chart(at));
+
+  Widget _chart(int? picked) {
     final p = Palette.of(context);
     final text = Theme.of(context).textTheme;
-    final hover = _hover == null ? null : min(_hover!, _count - 1);
+    final hover = picked == null ? null : min(picked, _count - 1);
     final at = hover ?? _count - 1;
     final legend = [
       for (final s in widget.series)
@@ -137,12 +151,12 @@ class _LineChartState extends State<LineChart> {
               builder:
                   (context, box) => MouseRegion(
                     onHover: (e) => _pick(e.localPosition.dx, box.maxWidth),
-                    onExit: (_) => setState(() => _hover = null),
+                    onExit: (_) => _cursor.value = null,
                     child: GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       onTapDown: (e) => _pick(e.localPosition.dx, box.maxWidth),
                       onHorizontalDragUpdate: (e) => _pick(e.localPosition.dx, box.maxWidth),
-                      onHorizontalDragEnd: (_) => setState(() => _hover = null),
+                      onHorizontalDragEnd: (_) => _cursor.value = null,
                       child: CustomPaint(
                         size: Size(box.maxWidth, widget.height),
                         painter: _ChartPainter(widget, p, _count, hover, _left),

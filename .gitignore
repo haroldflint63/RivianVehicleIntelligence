@@ -34,3 +34,5 @@ Thumbs.db
 .ruff_cache/
 *.egg-info/
 .vercel
+.coverage
+e2e/node_modules/
